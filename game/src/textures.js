@@ -217,12 +217,26 @@ export function nebulaTexture(hueA = '#1c4d8f', hueB = '#7a4fd0', seed = 53) {
     const rnd = seeded(seed);
     ctx.clearRect(0, 0, w, h);
     for (let i = 0; i < 26; i++) {
-      const x = rnd() * w, y = rnd() * h, r = 30 + rnd() * 90;
+      // Keep blob centres inside the canvas with a margin of at least
+      // half the blob's radius, so fewer blobs are clipped by an edge.
+      const r = 30 + rnd() * 90;
+      const m = r * 0.5;
+      const x = m + rnd() * (w - 2 * m), y = m + rnd() * (h - 2 * m);
       const g = ctx.createRadialGradient(x, y, 1, x, y, r);
       const col = rnd() < 0.5 ? hueA : hueB;
       g.addColorStop(0, col + '55'); g.addColorStop(1, col + '00');
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
     }
+    // Edge falloff: erase alpha radially so the texture converges to
+    // fully transparent at the canvas borders — a nebula sprite must
+    // never show its square quad outline against the sky.
+    const mask = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+    mask.addColorStop(0, 'rgba(0,0,0,0)');
+    mask.addColorStop(0.65, 'rgba(0,0,0,0)');
+    mask.addColorStop(1, 'rgba(0,0,0,1)');
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillStyle = mask; ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = 'source-over';
   });
 }
 
