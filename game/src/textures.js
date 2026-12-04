@@ -1,291 +1,254 @@
-// Procedural canvas textures. v2's material pass lives here: every hull gets
-// painted panel plates with seams, rivets and wear, a matching emissive sheet
-// (windows and lamp bands live on their own channel so bloom can find them),
-// and a normal map derived from the seam height field — one 1024 canvas does
-// the work of thousands of modelled faces.
+// textures.js: every texture in the game is painted procedurally on a canvas
+// at boot — panel lines and rivets for hulls, lit windows for stations,
+// banded gas giants, cratered ice, lava cracks, nebula wisps and glow sprites.
+// No image files are loaded; the game stays fully offline.
 
 import * as THREE from 'three';
-import { makeRng } from './random.js';
 
-function cnv(w, h) {
+function canvasTexture(width, height, painter, options = {}) {
   const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  return [c, c.getContext('2d')];
-}
-function toTex(c, srgb = true) {
-  const t = new THREE.CanvasTexture(c);
-  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = 4;
-  return t;
+  c.width = width; c.height = height;
+  const ctx = c.getContext('2d');
+  painter(ctx, width, height);
+  const tex = new THREE.CanvasTexture(c);
+  if (options.repeat) { tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(options.repeat[0], options.repeat[1]); }
+  if (options.srgb !== false) tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
 }
 
-// Sobel height -> normal conversion for the seam/relief field.
-export function heightToNormal(heightCanvas, strength = 2.2) {
-  const w = heightCanvas.width, h = heightCanvas.height;
-  const src = heightCanvas.getContext('2d').getImageData(0, 0, w, h).data;
-  const [out, g] = cnv(w, h);
-  const img = g.createImageData(w, h);
-  const hv = (x, y) => src[(((y + h) % h) * w + ((x + w) % w)) * 4] / 255;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const dx = (hv(x - 1, y) - hv(x + 1, y)) * strength;
-      const dy = (hv(x, y - 1) - hv(x, y + 1)) * strength;
-      const inv = 1 / Math.hypot(dx, dy, 1);
-      const i = (y * w + x) * 4;
-      img.data[i] = (dx * inv * 0.5 + 0.5) * 255;
-      img.data[i + 1] = (dy * inv * 0.5 + 0.5) * 255;
-      img.data[i + 2] = inv * 255;
-      img.data[i + 3] = 255;
+// Deterministic pseudo-random helper so every build paints the same worlds.
+function seeded(seed) {
+  let s = seed >>> 0;
+  return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+}
+
+// Ship hull: pale plating, panel seams, rivet rows, registry lettering and
+// the orange wing stripe of the Kestrel.
+export function hullTexture(registry = 'SV-KESTREL', accent = '#ff7a2a') {
+  return canvasTexture(512, 256, (ctx, w, h) => {
+    const rnd = seeded(11);
+    ctx.fillStyle = '#cfdce8'; ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 46; i++) {
+      ctx.fillStyle = `rgba(${120 + rnd() * 60 | 0},${140 + rnd() * 50 | 0},${165 + rnd() * 45 | 0},0.20)`;
+      ctx.fillRect(rnd() * w, rnd() * h, 20 + rnd() * 90, 12 + rnd() * 40);
     }
-  }
-  g.putImageData(img, 0, 0);
-  return toTex(out, false);
+    ctx.strokeStyle = 'rgba(40,58,78,0.55)'; ctx.lineWidth = 2;
+    for (let x = 0; x <= w; x += 64) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+    for (let y = 0; y <= h; y += 52) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+    ctx.fillStyle = 'rgba(30,44,62,0.8)';
+    for (let x = 8; x < w; x += 16) for (let y = 8; y < h; y += 52) { ctx.beginPath(); ctx.arc(x, y, 1.6, 0, 7); ctx.fill(); }
+    ctx.fillStyle = accent; ctx.fillRect(0, h - 42, w, 16);
+    ctx.fillStyle = '#22344a'; ctx.font = 'bold 30px system-ui, sans-serif';
+    ctx.fillText(registry, 26, 52);
+    ctx.font = '16px system-ui, sans-serif'; ctx.fillStyle = 'rgba(34,52,74,0.75)';
+    ctx.fillText('UNION SURVEY', 28, 78);
+  }, { repeat: [1, 1] });
 }
 
-// Shared painter: panel plates on a base coat. Returns canvases so callers can
-// build map/emissive/normal/roughness sets with one drawing pass.
-function paintPanels({ base, plate, seed, w = 1024, h = 1024, scars = false, hazard = false }) {
-  const rng = makeRng(seed);
-  const [mapC, m] = cnv(w, h);
-  const [emiC, e] = cnv(w, h);
-  const [heiC, hg] = cnv(w, h);
-  m.fillStyle = base; m.fillRect(0, 0, w, h);
-  e.fillStyle = '#000'; e.fillRect(0, 0, w, h);
-  hg.fillStyle = '#808080'; hg.fillRect(0, 0, w, h);
-  const rows = 7;
-  for (let r = 0; r < rows; r++) {
-    let x = -rng() * 60;
-    const y = (r / rows) * h, ph = h / rows;
-    while (x < w) {
-      const pw = 90 + rng() * 190;
-      const tone = (rng() - 0.5) * 0.14;
-      m.fillStyle = shade(plate, tone);
-      m.fillRect(x + 3, y + 3, pw - 6, ph - 6);
-      hg.fillStyle = `rgb(${118 + rng() * 26},0,0)`;
-      hg.fillRect(x + 3, y + 3, pw - 6, ph - 6);
-      // rivets along the plate's lower seam
-      m.fillStyle = 'rgba(10,14,24,0.55)';
-      hg.fillStyle = '#3a3a3a';
-      for (let rx = x + 12; rx < x + pw - 10; rx += 17) {
-        m.fillRect(rx, y + ph - 9, 3, 3);
-        hg.fillRect(rx, y + ph - 9, 3, 3);
+// Dark scarred plating for the Redjaw flagship: weld patches, scorch marks,
+// a faded old registry half-painted over with the pirate mark.
+export function scarredHullTexture() {
+  return canvasTexture(512, 256, (ctx, w, h) => {
+    const rnd = seeded(47);
+    ctx.fillStyle = '#4a3a38'; ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 60; i++) {
+      ctx.fillStyle = `rgba(${60 + rnd() * 50 | 0},${40 + rnd() * 30 | 0},${34 + rnd() * 24 | 0},0.5)`;
+      ctx.fillRect(rnd() * w, rnd() * h, 14 + rnd() * 80, 10 + rnd() * 36);
+    }
+    for (let i = 0; i < 22; i++) { // scorch blooms
+      const x = rnd() * w, y = rnd() * h, r = 8 + rnd() * 30;
+      const g = ctx.createRadialGradient(x, y, 1, x, y, r);
+      g.addColorStop(0, 'rgba(8,6,6,0.85)'); g.addColorStop(1, 'rgba(8,6,6,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(16,12,12,0.7)'; ctx.lineWidth = 2;
+    for (let x = 0; x <= w; x += 52) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+    ctx.fillStyle = 'rgba(230,220,205,0.35)'; ctx.font = 'bold 26px system-ui, sans-serif';
+    ctx.fillText('FARWATCH', 30, 50);
+    ctx.fillStyle = '#c33d21'; ctx.fillRect(24, 58, 210, 10); // painted over
+    ctx.fillStyle = '#ff5a2a'; ctx.font = 'bold 34px system-ui, sans-serif';
+    ctx.fillText('REDJAW', 300, 220);
+  });
+}
+
+// Station ring texture: dark metal with rows of warm lit windows. Used both
+// as colour and (brightened) as the emissive map so unlit faces never go black.
+export function stationTexture(seedBase = 23) {
+  return canvasTexture(1024, 256, (ctx, w, h) => {
+    const rnd = seeded(seedBase);
+    ctx.fillStyle = '#77879c'; ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 90; i++) {
+      ctx.fillStyle = `rgba(${90 + rnd() * 50 | 0},${105 + rnd() * 45 | 0},${125 + rnd() * 40 | 0},0.35)`;
+      ctx.fillRect(rnd() * w, rnd() * h, 30 + rnd() * 120, 10 + rnd() * 30);
+    }
+    ctx.strokeStyle = 'rgba(35,48,66,0.6)'; ctx.lineWidth = 2;
+    for (let x = 0; x <= w; x += 85) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+    for (let y = 26; y < h; y += 34) {
+      for (let x = 8; x < w; x += 18) {
+        if (rnd() < 0.42) continue;
+        const warm = rnd();
+        ctx.fillStyle = warm < 0.75 ? 'rgba(255,214,140,0.95)' : 'rgba(140,225,255,0.9)';
+        ctx.fillRect(x, y, 9, 5);
       }
-      // window dots on some plates — emissive sheet only
-      if (rng() > 0.55) {
-        const wy = y + ph * (0.3 + rng() * 0.3);
-        for (let wx = x + 14; wx < x + pw - 16; wx += 21) {
-          if (rng() > 0.4) { e.fillStyle = rng() > 0.82 ? '#ffd9a0' : '#bfe6ff'; e.fillRect(wx, wy, 7, 4); }
-        }
+    }
+    ctx.fillStyle = 'rgba(255,190,90,0.9)'; ctx.fillRect(0, h - 14, w, 5);
+  }, { repeat: [6, 1] });
+}
+
+export function stationEmissiveTexture(seedBase = 23) {
+  return canvasTexture(1024, 256, (ctx, w, h) => {
+    const rnd = seeded(seedBase);
+    ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, w, h);
+    for (let y = 26; y < h; y += 34) {
+      for (let x = 8; x < w; x += 18) {
+        if (rnd() < 0.42) continue;
+        const warm = rnd();
+        ctx.fillStyle = warm < 0.75 ? 'rgba(255,190,100,1)' : 'rgba(110,210,255,1)';
+        ctx.fillRect(x, y, 9, 5);
       }
-      x += pw;
     }
-  }
-  // long lamp bands
-  for (let i = 0; i < 4; i++) {
-    const y = rng() * h;
-    e.fillStyle = 'rgba(120,220,255,0.9)';
-    e.fillRect(0, y, w, 3);
-  }
-  // grime streaks + wear
-  for (let i = 0; i < 260; i++) {
-    m.fillStyle = `rgba(6,8,14,${0.03 + rng() * 0.07})`;
-    m.fillRect(rng() * w, rng() * h, 2 + rng() * 26, 1 + rng() * 3);
-  }
-  if (hazard) {
-    m.save();
-    for (let x = 0; x < w; x += 64) {
-      m.fillStyle = (x / 64) % 2 ? '#c8a03a' : '#181c26';
-      m.beginPath(); m.moveTo(x, h - 42); m.lineTo(x + 32, h - 42); m.lineTo(x + 64, h); m.lineTo(x + 32, h); m.closePath(); m.fill();
+    ctx.fillStyle = 'rgba(255,170,70,1)'; ctx.fillRect(0, h - 14, w, 5);
+  }, { repeat: [6, 1] });
+}
+
+// Planet surfaces by kind. Each painter gets the full canvas; equirect wrap.
+const PLANET_PAINTERS = {
+  terra(ctx, w, h, rnd) {
+    ctx.fillStyle = '#1d5f9e'; ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#3f9e5f';
+    for (let i = 0; i < 26; i++) { blob(ctx, rnd() * w, rnd() * h, 20 + rnd() * 90, '#3f9e5f', rnd); }
+    for (let i = 0; i < 18; i++) { blob(ctx, rnd() * w, rnd() * h, 14 + rnd() * 60, '#7a9e4a', rnd); }
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    for (let i = 0; i < 40; i++) { blob(ctx, rnd() * w, rnd() * h * 0.5, 8 + rnd() * 42, 'rgba(255,255,255,0.5)', rnd); }
+    ctx.fillStyle = 'rgba(240,248,255,0.9)'; ctx.fillRect(0, 0, w, 16); ctx.fillRect(0, h - 16, w, 16);
+  },
+  ice(ctx, w, h, rnd) {
+    ctx.fillStyle = '#bcd9ea'; ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 200; i++) { ctx.fillStyle = `rgba(255,255,255,${0.12 + rnd() * 0.3})`; ctx.fillRect(rnd() * w, rnd() * h, 2 + rnd() * 26, 1 + rnd() * 3); }
+    for (let i = 0; i < 26; i++) { ctx.strokeStyle = 'rgba(70,130,170,0.5)'; ctx.beginPath(); const x = rnd() * w, y = rnd() * h; ctx.moveTo(x, y); ctx.lineTo(x + 20 - rnd() * 40, y + 14 + rnd() * 30); ctx.stroke(); }
+    for (let i = 0; i < 14; i++) { blob(ctx, rnd() * w, rnd() * h, 6 + rnd() * 22, 'rgba(120,170,205,0.55)', rnd); }
+  },
+  scarred(ctx, w, h, rnd) {
+    ctx.fillStyle = '#7a5a48'; ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 50; i++) { blob(ctx, rnd() * w, rnd() * h, 10 + rnd() * 60, `rgba(${90 + rnd() * 60 | 0},${60 + rnd() * 40 | 0},${40 + rnd() * 30 | 0},0.5)`, rnd); }
+    blob(ctx, w * 0.62, h * 0.42, 90, 'rgba(30,20,16,0.85)', rnd); // the inward scar
+    blob(ctx, w * 0.62, h * 0.42, 55, 'rgba(12,8,8,0.9)', rnd);
+    for (let i = 0; i < 30; i++) { blob(ctx, rnd() * w, rnd() * h, 4 + rnd() * 16, 'rgba(40,28,22,0.6)', rnd); }
+  },
+  lava(ctx, w, h, rnd) {
+    ctx.fillStyle = '#2b2320'; ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 46; i++) {
+      ctx.strokeStyle = `rgba(255,${90 + rnd() * 80 | 0},30,${0.55 + rnd() * 0.4})`; ctx.lineWidth = 1.5 + rnd() * 3;
+      ctx.beginPath(); let x = rnd() * w, y = rnd() * h; ctx.moveTo(x, y);
+      for (let s = 0; s < 5; s++) { x += 24 - rnd() * 48; y += 14 - rnd() * 28; ctx.lineTo(x, y); }
+      ctx.stroke();
     }
-    m.restore();
+    for (let i = 0; i < 16; i++) { blob(ctx, rnd() * w, rnd() * h, 5 + rnd() * 18, 'rgba(255,120,30,0.75)', rnd); }
+  },
+  mist(ctx, w, h, rnd) {
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, '#5f7d8c'); g.addColorStop(0.5, '#87a7ad'); g.addColorStop(1, '#54707e');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 60; i++) { blob(ctx, rnd() * w, rnd() * h, 16 + rnd() * 70, 'rgba(230,242,240,0.20)', rnd); }
+  },
+  silent(ctx, w, h, rnd) {
+    ctx.fillStyle = '#8b93a5'; ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 40; i++) { blob(ctx, rnd() * w, rnd() * h, 8 + rnd() * 40, 'rgba(160,168,185,0.5)', rnd); }
+    for (let i = 0; i < 12; i++) { blob(ctx, rnd() * w, rnd() * h, 3 + rnd() * 10, 'rgba(90,98,115,0.6)', rnd); }
+  },
+  twin(ctx, w, h, rnd) {
+    ctx.fillStyle = '#4a7d6e'; ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 36; i++) { blob(ctx, rnd() * w, rnd() * h, 12 + rnd() * 55, 'rgba(110,170,140,0.5)', rnd); }
+    for (let i = 0; i < 20; i++) { blob(ctx, rnd() * w, rnd() * h, 6 + rnd() * 26, 'rgba(215,190,120,0.35)', rnd); }
+  },
+  ember(ctx, w, h, rnd) {
+    ctx.fillStyle = '#6e4434'; ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 44; i++) { blob(ctx, rnd() * w, rnd() * h, 10 + rnd() * 50, 'rgba(150,90,55,0.5)', rnd); }
+    for (let i = 0; i < 26; i++) { blob(ctx, rnd() * w, rnd() * h, 2 + rnd() * 7, 'rgba(255,170,80,0.8)', rnd); }
+  },
+  crystal(ctx, w, h, rnd) {
+    ctx.fillStyle = '#4a3566'; ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 40; i++) { blob(ctx, rnd() * w, rnd() * h, 12 + rnd() * 60, 'rgba(110,80,160,0.5)', rnd); }
+    for (let i = 0; i < 90; i++) { ctx.fillStyle = `rgba(200,160,255,${0.3 + rnd() * 0.5})`; ctx.fillRect(rnd() * w, rnd() * h, 2, 2 + rnd() * 5); }
+    for (let i = 0; i < 18; i++) { blob(ctx, rnd() * w, rnd() * h, 6 + rnd() * 26, 'rgba(255,170,120,0.30)', rnd); }
+  },
+};
+
+function blob(ctx, x, y, r, style, rnd) {
+  ctx.fillStyle = style;
+  ctx.beginPath();
+  const n = 7;
+  for (let i = 0; i <= n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    const rr = r * (0.65 + rnd() * 0.55);
+    const px = x + Math.cos(a) * rr, py = y + Math.sin(a) * rr * 0.62;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
   }
-  if (scars) {
-    // weld patches, scorch blooms, a faded old registry under new paint
-    for (let i = 0; i < 12; i++) {
-      const x = rng() * w, y = rng() * h, pw = 40 + rng() * 110, ph = 26 + rng() * 60;
-      m.fillStyle = `rgba(${90 + rng() * 40},${60 + rng() * 26},${40 + rng() * 20},0.5)`;
-      m.fillRect(x, y, pw, ph);
-      m.strokeStyle = 'rgba(30,20,14,0.8)'; m.lineWidth = 3; m.strokeRect(x, y, pw, ph);
-      hg.fillStyle = '#9a9a9a'; hg.fillRect(x, y, pw, ph);
+  ctx.fill();
+}
+
+export function planetTexture(kind, seed = 7) {
+  const painter = PLANET_PAINTERS[kind] || PLANET_PAINTERS.terra;
+  return canvasTexture(512, 256, (ctx, w, h) => painter(ctx, w, h, seeded(seed)));
+}
+
+export function cloudTexture(seed = 31) {
+  return canvasTexture(512, 256, (ctx, w, h) => {
+    const rnd = seeded(seed);
+    ctx.clearRect(0, 0, w, h);
+    for (let i = 0; i < 90; i++) { blob(ctx, rnd() * w, rnd() * h, 10 + rnd() * 46, `rgba(255,255,255,${0.05 + rnd() * 0.16})`, rnd); }
+  });
+}
+
+// Soft radial glow sprite — the workhorse for engine glows, beacons, star
+// glints and the golden quest beacon.
+export function glowTexture(inner = 'rgba(255,255,255,1)', outer = 'rgba(255,255,255,0)') {
+  return canvasTexture(128, 128, (ctx, w, h) => {
+    const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+    g.addColorStop(0, inner); g.addColorStop(0.35, inner.replace(/[\d.]+\)$/, '0.45)')); g.addColorStop(1, outer);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+  }, { srgb: true });
+}
+
+// Nebula wisp used for the skybox sprites and the PMREM environment scene.
+export function nebulaTexture(hueA = '#1c4d8f', hueB = '#7a4fd0', seed = 53) {
+  return canvasTexture(256, 256, (ctx, w, h) => {
+    const rnd = seeded(seed);
+    ctx.clearRect(0, 0, w, h);
+    for (let i = 0; i < 26; i++) {
+      const x = rnd() * w, y = rnd() * h, r = 30 + rnd() * 90;
+      const g = ctx.createRadialGradient(x, y, 1, x, y, r);
+      const col = rnd() < 0.5 ? hueA : hueB;
+      g.addColorStop(0, col + '55'); g.addColorStop(1, col + '00');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
     }
-    for (let i = 0; i < 9; i++) {
-      const x = rng() * w, y = rng() * h, r = 16 + rng() * 46;
-      const rg = m.createRadialGradient(x, y, 0, x, y, r);
-      rg.addColorStop(0, 'rgba(8,6,5,0.75)'); rg.addColorStop(1, 'rgba(8,6,5,0)');
-      m.fillStyle = rg; m.fillRect(x - r, y - r, r * 2, r * 2);
+  });
+}
+
+// Surface ground for the Vesper fields: violet rock, dust drifts, crystal grit.
+export function groundTexture() {
+  return canvasTexture(512, 512, (ctx, w, h) => {
+    const rnd = seeded(97);
+    ctx.fillStyle = '#4c3862'; ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 240; i++) {
+      ctx.fillStyle = `rgba(${90 + rnd() * 70 | 0},${64 + rnd() * 50 | 0},${120 + rnd() * 60 | 0},0.35)`;
+      ctx.fillRect(rnd() * w, rnd() * h, 3 + rnd() * 30, 2 + rnd() * 12);
     }
-    m.save();
-    m.translate(w * 0.18, h * 0.6); m.rotate(-0.06);
-    m.font = 'bold 54px monospace'; m.fillStyle = 'rgba(200,205,215,0.16)';
-    m.fillText('YW-017', 0, 0);
-    m.font = 'bold 62px monospace'; m.fillStyle = 'rgba(255,110,70,0.75)';
-    m.fillText('REDJAW', 6, 4);
-    m.restore();
-  }
-  return { mapC, emiC, heiC };
+    for (let i = 0; i < 130; i++) { ctx.fillStyle = `rgba(215,175,255,${0.25 + rnd() * 0.5})`; ctx.fillRect(rnd() * w, rnd() * h, 2, 2); }
+    for (let i = 0; i < 26; i++) { blob(ctx, rnd() * w, rnd() * h, 10 + rnd() * 36, 'rgba(255,180,130,0.13)', rnd); }
+  }, { repeat: [10, 10] });
 }
 
-function shade(hex, amt) {
-  const n = parseInt(hex.slice(1), 16);
-  const f = (v) => Math.max(0, Math.min(255, Math.round(v * (1 + amt))));
-  return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`;
-}
-
-export function hullMaps({ base = '#5d718f', plate = '#77879f', seed = 7, decal = '', scars = false, hazard = false } = {}) {
-  const { mapC, emiC, heiC } = paintPanels({ base, plate, seed, scars, hazard });
-  if (decal) {
-    const m = mapC.getContext('2d');
-    m.save();
-    m.translate(70, 130); m.rotate(-0.03);
-    m.font = 'bold 44px monospace'; m.fillStyle = 'rgba(225,235,250,0.85)';
-    m.fillText(decal, 0, 0);
-    m.font = 'bold 30px sans-serif'; m.fillStyle = 'rgba(120,220,255,0.8)';
-    m.fillText('SURVEY BUREAU', 2, 42);
-    m.restore();
-  }
-  return {
-    map: toTex(mapC),
-    emissiveMap: toTex(emiC),
-    normalMap: heightToNormal(heiC, 1.6),
-  };
-}
-
-export function rockMaps(seed = 21) {
-  const rng = makeRng(seed);
-  const [c, g] = cnv(512, 512);
-  const [hc, hg] = cnv(512, 512);
-  g.fillStyle = '#4a423a'; g.fillRect(0, 0, 512, 512);
-  hg.fillStyle = '#808080'; hg.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 2600; i++) {
-    const v = 52 + rng() * 46;
-    g.fillStyle = `rgb(${v + 14},${v},${v - 12})`;
-    g.fillRect(rng() * 512, rng() * 512, 2 + rng() * 9, 2 + rng() * 9);
-  }
-  // craters: bright rim, dark bowl, carved into the height field too
-  for (let i = 0; i < 22; i++) {
-    const x = rng() * 512, y = rng() * 512, r = 12 + rng() * 42;
-    const rg = g.createRadialGradient(x, y, r * 0.2, x, y, r);
-    rg.addColorStop(0, 'rgba(20,16,12,0.65)'); rg.addColorStop(0.8, 'rgba(30,25,20,0.25)'); rg.addColorStop(1, 'rgba(140,125,105,0.35)');
-    g.fillStyle = rg; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
-    const rh = hg.createRadialGradient(x, y, r * 0.2, x, y, r);
-    rh.addColorStop(0, 'rgba(30,30,30,0.9)'); rh.addColorStop(1, 'rgba(190,190,190,0.5)');
-    hg.fillStyle = rh; hg.beginPath(); hg.arc(x, y, r, 0, 7); hg.fill();
-  }
-  // ore veins that catch the light
-  g.strokeStyle = 'rgba(120,220,255,0.5)'; g.lineWidth = 2;
-  for (let i = 0; i < 7; i++) {
-    g.beginPath();
-    let x = rng() * 512, y = rng() * 512;
-    g.moveTo(x, y);
-    for (let s = 0; s < 5; s++) { x += (rng() - 0.5) * 90; y += (rng() - 0.5) * 90; g.lineTo(x, y); }
-    g.stroke();
-  }
-  return { map: toTex(c), normalMap: heightToNormal(hc, 2.4) };
-}
-
-export function groundMaps(seed = 33) {
-  const rng = makeRng(seed);
-  const [c, g] = cnv(512, 512);
-  const [hc, hg] = cnv(512, 512);
-  const grad = g.createLinearGradient(0, 0, 512, 512);
-  grad.addColorStop(0, '#7a4a30'); grad.addColorStop(0.55, '#96603a'); grad.addColorStop(1, '#6b4030');
-  g.fillStyle = grad; g.fillRect(0, 0, 512, 512);
-  hg.fillStyle = '#808080'; hg.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 5200; i++) {
-    const warm = rng() > 0.5;
-    g.fillStyle = warm ? `rgba(255,190,120,${0.04 + rng() * 0.08})` : `rgba(40,22,16,${0.05 + rng() * 0.09})`;
-    const s = 2 + rng() * 12;
-    g.fillRect(rng() * 512, rng() * 512, s, s * 0.6);
-    hg.fillStyle = `rgba(${100 + rng() * 80},0,0,0.5)`;
-    hg.fillRect(rng() * 512, rng() * 512, s, s * 0.6);
-  }
-  // wind-scoured gullies
-  g.strokeStyle = 'rgba(46,26,18,0.35)'; g.lineWidth = 3;
-  for (let i = 0; i < 12; i++) {
-    g.beginPath();
-    let x = rng() * 512, y = 0;
-    g.moveTo(x, y);
-    while (y < 512) { y += 30 + rng() * 50; x += (rng() - 0.5) * 44; g.lineTo(x, y); }
-    g.stroke();
-  }
-  // crystal grit sparkling in the dust
-  for (let i = 0; i < 300; i++) {
-    g.fillStyle = `rgba(183,140,255,${0.25 + rng() * 0.5})`;
-    g.fillRect(rng() * 512, rng() * 512, 2, 2);
-  }
-  return { map: toTex(c), normalMap: heightToNormal(hc, 1.8) };
-}
-
-export function planetMaps(hue, seed = 5) {
-  const rng = makeRng(seed + Math.floor(hue * 100));
-  const [c, g] = cnv(512, 256);
-  const base = `hsl(${hue * 360}, 42%, 34%)`;
-  g.fillStyle = base; g.fillRect(0, 0, 512, 256);
-  for (let i = 0; i < 46; i++) {
-    const y = rng() * 256;
-    g.fillStyle = `hsla(${hue * 360 + (rng() - 0.5) * 40}, ${30 + rng() * 30}%, ${22 + rng() * 30}%, 0.35)`;
-    g.beginPath(); g.ellipse(rng() * 512, y, 40 + rng() * 130, 6 + rng() * 18, 0, 0, 7); g.fill();
-  }
-  for (let i = 0; i < 900; i++) {
-    g.fillStyle = `rgba(255,255,255,${rng() * 0.05})`;
-    g.fillRect(rng() * 512, rng() * 256, 2, 2);
-  }
-  // polar caps
-  const cap = g.createLinearGradient(0, 0, 0, 256);
-  cap.addColorStop(0, 'rgba(240,248,255,0.85)'); cap.addColorStop(0.16, 'rgba(240,248,255,0)');
-  cap.addColorStop(0.84, 'rgba(240,248,255,0)'); cap.addColorStop(1, 'rgba(240,248,255,0.85)');
-  g.fillStyle = cap; g.fillRect(0, 0, 512, 256);
-  return { map: toTex(c) };
-}
-
-export function glyphBandMaps() {
-  const [c, g] = cnv(1024, 128);
-  const [ec, e] = cnv(1024, 128);
-  g.fillStyle = '#46587a'; g.fillRect(0, 0, 1024, 128);
-  e.fillStyle = '#000'; e.fillRect(0, 0, 1024, 128);
-  const rng = makeRng(99);
-  g.strokeStyle = 'rgba(200,225,255,0.9)'; g.lineWidth = 2.6;
-  e.fillStyle = '#39c8ff';
-  for (let x = 8; x < 1024; x += 42) {
-    // pseudo-glyphs: little geometric runes, half of them wired to glow nodes
-    const cx = x + 14, cy = 64;
-    g.beginPath();
-    if (rng() > 0.5) { g.arc(cx, cy, 11, rng() * 3, rng() * 3 + 4); } else { g.rect(cx - 10, cy - 10, 20, 20); }
-    g.stroke();
-    g.beginPath(); g.moveTo(cx - 14, cy); g.lineTo(cx + 14, cy); g.stroke();
-    if (rng() > 0.45) e.fillRect(cx - 3, cy - 3, 6, 6);
-  }
-  return { map: toTex(c), emissiveMap: toTex(ec) };
-}
-
-export function glowSprite(color = '#ffffff') {
-  const [c, g] = cnv(128, 128);
-  const rg = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-  rg.addColorStop(0, color); rg.addColorStop(0.25, color + 'cc'); rg.addColorStop(1, 'rgba(0,0,0,0)');
-  g.fillStyle = rg; g.fillRect(0, 0, 128, 128);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
-export function chixiaoPortrait() {
-  // Stylised comm portrait for the flagship captain: ember visor over shadow.
-  const [c, g] = cnv(96, 96);
-  const grad = g.createLinearGradient(0, 0, 0, 96);
-  grad.addColorStop(0, '#2a140d'); grad.addColorStop(1, '#120806');
-  g.fillStyle = grad; g.fillRect(0, 0, 96, 96);
-  g.fillStyle = '#0c0c10';
-  g.beginPath(); g.ellipse(48, 44, 21, 26, 0, 0, 7); g.fill(); // hood/head mass
-  g.fillRect(30, 62, 36, 30); // shoulders
-  const vg = g.createLinearGradient(28, 38, 68, 38);
-  vg.addColorStop(0, '#ff5a2e'); vg.addColorStop(0.5, '#ffb36b'); vg.addColorStop(1, '#ff5a2e');
-  g.fillStyle = vg; g.fillRect(28, 38, 40, 7); // visor slit
-  g.fillStyle = 'rgba(255,150,90,0.85)';
-  g.fillRect(33, 56, 30, 3); // scar stitch under the visor
-  g.strokeStyle = 'rgba(255,120,70,0.5)'; g.lineWidth = 2;
-  g.beginPath(); g.moveTo(48, 70); g.lineTo(48, 92); g.stroke();
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+// Astronaut suit fabric: white with orange trim blocks and seam lines.
+export function suitTexture() {
+  return canvasTexture(256, 256, (ctx, w, h) => {
+    const rnd = seeded(3);
+    ctx.fillStyle = '#e8edf2'; ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(90,105,125,0.5)'; ctx.lineWidth = 2;
+    for (let y = 0; y <= h; y += 42) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+    for (let i = 0; i < 26; i++) { ctx.fillStyle = 'rgba(150,165,185,0.25)'; ctx.fillRect(rnd() * w, rnd() * h, 8 + rnd() * 30, 5 + rnd() * 14); }
+    ctx.fillStyle = '#ff7a2a'; ctx.fillRect(0, 96, w, 18);
+    ctx.fillStyle = '#22344a'; ctx.font = 'bold 20px system-ui, sans-serif'; ctx.fillText('C. HALE', 18, 66);
+  });
 }

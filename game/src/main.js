@@ -1,784 +1,856 @@
-// STARWARD — Echoes of the Farwatch Gate: orchestrator. Boots the dual-backend pipeline
-// (with the seatbelt: a WebGPU device that dies on first use is swapped for
-// the WebGL2 backend while the title screen is still up), builds the world,
-// and runs the five-act story state machine over the flight / survey /
-// surface / combat systems.
+// main.js: the game itself — state, the five-act quest chain, docking and
+// trade, refits, scoring, the render loop, the WebGPU safety belt, and the
+// window.__starward hooks the screenshot/playtest tools drive.
+//
+// Quest stages: intro -> to-buoy -> to-anchorage -> to-wreck -> to-vesper
+// -> surface -> ambush -> to-gate -> gate-final -> ended (free roam).
 
 import * as THREE from 'three';
-import { createRenderer, makeEnvironment, watchBootErrors } from './render.js';
-import { buildSpaceScene } from './scene.js';
-import { buildStarship } from './models.js';
-import { createShipState, stepShip, shipForward, damageShip } from './ship.js';
-import { initInput, isHeld, wasPressed, steerInput, endFrame } from './input.js';
-import { buildTargets, nearestTarget, nextLayer, createTuner, surveyCount } from './survey.js';
-import { createSurface } from './surface.js';
-import { createCombat } from './combat.js';
-import { createHud } from './hud.js';
-import { createBeacon } from './beacon.js';
-import { BEATS, FRAGMENTS, UPGRADES, computeGrade } from './story.js';
-import { initAudio, sfx, setEngine, playLullaby } from './audio.js';
+import { ANCHORS, PLANETS, PALETTE, INTERACT, COMBAT_TUNING, ACT_MOODS, SCORING } from './config.js';
+import { createRenderer, attachEnvironment, buildPipeline, renderFrame, RenderState } from './render.js';
+import { buildWorld, animateWorld, World } from './world.js';
+import { initInput, held, pollTap, updateInteract } from './input.js';
+import { initAudio, setMuted, playLullaby, Sfx } from './audio.js';
+import {
+  initHud, updateShipStats, setObjective, setHeading, setPrompt, setRouteLine,
+  setSpeedPod, setWeapons, setCoords, logDiscovery, showDiscoveryCard, toast, Dialogue, drawRadar,
+} from './hud.js';
+import { buildBeacon, setBeaconTarget, updateBeacon, hideNavMarker } from './beacon.js';
+import { initShip, updateShip, updateChaseCamera, Ship, shipForward } from './ship.js';
+import { updateScan, findScanTarget, Scan } from './survey.js';
+import { startAmbush, updateCombat, negotiationAvailable, resolveNegotiated, cleanupCombat, Combat } from './combat.js';
+import { enterSurface, exitSurface, updateSurface, currentCore, Surface, SURFACE_OFFSET_Y } from './surface.js';
+import { SCRIPTS, FRAGMENTS, fragmentById, REFITS } from './story.js';
 import { setupShot } from './shots.js';
-import { WORLD, GRADE } from './config.js';
 
 const params = new URLSearchParams(location.search);
-const SHOT = parseInt(params.get('shot') || '0', 10);
-const V3 = (a) => new THREE.Vector3().fromArray(a);
+const shotMode = params.get('shot');
 
-// ---------------------------------------------------------------- pipeline ---
-let canvasEl = document.getElementById('gl');
-let api = await createRenderer(canvasEl);
-const exposureSink = { exp: 1.1, bloom: 0.75 };
-
-const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.1, 40000);
-addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
-
-// ---------------------------------------------------------------- game state -
-const S = {
-  mode: SHOT ? 'shot' : 'title', // title | space | surface | done
-  started: false, finished: false,
-  act: 0, phase: 'depart',
-  flags: {}, fragments: new Set(),
-  cargo: { data: 0, artifacts: 0, alloy: 0, crystals: 0 },
-  ship: createShipState(),
-  clock: 0, fHold: 0, fCooldown: 0,
-  warpCharge: 0, towTimer: 0,
-  bossResolution: null, ending: null,
-  upgradeBoundary: 0,
-  parleyRefused: false,
-  lullabyPlayed: {},
-};
-S.ship.maxHull = 100; S.ship.maxShield = 100;
-const targets = buildTargets();
-const tuner = createTuner();
-
-// spawn beside the citadel, facing the outpost
-S.ship.pos.copy(V3(WORLD.citadel.pos)).add(new THREE.Vector3(420, 60, -120));
-{
-  const m = new THREE.Matrix4().lookAt(S.ship.pos, V3(WORLD.outpost.pos), new THREE.Vector3(0, 1, 0));
-  S.ship.quat.setFromRotationMatrix(m);
-}
-
-// ------------------------------------------------------------------- world ---
-let space, shipGroup, combat;
-function buildWorld() {
-  space = buildSpaceScene(api.renderer);
-  shipGroup = buildStarship();
-  shipGroup.position.copy(S.ship.pos);
-  shipGroup.quaternion.copy(S.ship.quat);
-  space.scene.add(shipGroup);
-  combat = createCombat(space.scene, combatHooks);
-  api.bind(space.scene, camera);
-}
-const surface = createSurface({
-  onCrystal(n, quest) {
-    S.cargo.crystals++;
-    sfx.collect();
-    hud.card('Collected', `Resonance crystal ${S.cargo.crystals} / 3`, quest ? 'The crystal is warm in your palm, like a sentence left unfinished.' : 'A spare crystal cluster \u2014 it counts toward your final score.');
-    hud.log('Resonance crystal', `${S.cargo.crystals} gathered`, '');
-    if (n === 1) { collectFragment('frag-crystal'); playBeat('crystal1'); }
-    if (questCount() >= 3 && S.phase === 'surface') {
-      S.phase = 'surfaceDone';
-      hud.setObjective('Act III · The Breathing Crystal Fields', 'Return to the lander', 'The beacon marks the lander — hold F to return to orbit', 'Crystals 3 / 3 gathered');
-    }
-  },
-  onBeast() {
-    collectFragment('frag-beast');
-    hud.log('Creature scan', 'Starwhale calf: its dorsal crystals share the fields\u2019 stock', 'frag');
-    sfx.chime();
-  },
-});
-function questCount() { return surface.clusters.filter((c) => c.quest && c.taken).length; }
-const beacon = createBeacon();
-
-const combatHooks = {
-  onPlayerHit(dmg) {
-    damageShip(S.ship, dmg);
-    hud.dmgFlash(); sfx.hit();
-    if (!S.ship.alive) onShipDown();
-  },
-  onFighterDown() {
-    S.cargo.alloy += 1;
-    hud.log('Fighter down', 'Alloy salvaged +1', '');
-    sfx.boom(false);
-  },
-  onSubsystem(kind) {
-    hud.card('Crippling strike', kind === 'engines' ? 'The Redjaw\u2019s engines are gone' : 'The Redjaw\u2019s comm array is destroyed',
-      kind === 'engines' ? 'She can\u2019t run. Take her comms and she\u2019ll have no choice but to cease fire.' : 'Her turrets have lost coordination \u2014 her rate of fire drops sharply.');
-    hud.log('Subsystem crippled', kind === 'engines' ? 'Engines \u00d73 destroyed' : 'Comm array destroyed', 'warn');
-    sfx.boom(false);
-  },
-  onParleyWindow() {
-    if (S.act !== 3 || S.bossResolution) return;
-    playBeat('parleyOpen', () => {
-      const intel = S.flags.decodePrivate && S.fragments.size >= 6;
-      if (intel) {
-        playBeat('parleyTry', (flags) => {
-          if (flags.parley) combat.parley();
-        });
-      } else if (!S.parleyRefused) {
-        S.parleyRefused = true;
-        playBeat('parleyRefused');
-      }
-    });
-  },
-  onResolved(kind) {
-    S.bossResolution = kind;
-    sfx.boom(true);
-    hud.card('Battle over', kind === 'destroyed' ? 'The Redjaw is destroyed' : kind === 'disabled' ? 'The Redjaw is crippled and silent' : 'Redjaw stands down \u2014 allied',
-      kind === 'parley' ? 'The gatekeepers\u2019 fleet has cleared the lane for you.' : 'The lane is clear. The gate is waiting.');
-    setTimeout(() => { if (S.act === 3) { S.act = 4; S.phase = 'toGate'; playBeat('bossDown'); setGateObjective(); } }, 2600);
-  },
-  onCannon() { sfx.cannon(); },
-  onMissile() { sfx.missile(); },
-  onVolley() {},
-  onBoom() {},
+export const Game = {
+  mode: 'boot', // boot | title | space | docked | surface | ended
+  act: 0,
+  stage: 'intro',
+  clock: 0,
+  startedAt: 0,
+  state: null,
+  camera: null,
+  scene: null,
+  fatalRenderErrors: 0,
+  ambushTriggered: false,
+  wreckGreeted: false,
+  dockedAt: null,
+  refitsShown: new Set(),
+  towCooldown: 0,
+  damageFlashAt: 0,
 };
 
-// ---------------------------------------------------------------------- hud --
-const hud = createHud({
-  onStart() {
-    initAudio();
-    hud.begin();
-    S.started = true;
-    S.mode = 'space';
-    playBeat('intro');
-    playLullabyOnce('noise', 'noise');
-    hud.setObjective('Act I · The Signal That Should Not Exist', 'Leave Helios Citadel', 'Follow the gold beacon to Meridian Anchorage; close in and hold F to dock');
-  },
-  onRoam() {
-    S.mode = 'space';
-    playBeat('roam');
-    hud.setObjective('Free Roam', 'The gate is lit', 'Keep surveying and gathering fragments, or press R to restart');
-  },
-  onRestart() { location.reload(); },
-});
-hud.setBackend(api.backendName);
-hud.setTitleNote(`Renderer: ${api.backendName} · pipeline ready`);
-
-buildWorld();
-initInput();
-
-// ------------------------------------------------------------- seatbelt ------
-// While the title screen is up, watch for a dying WebGPU device; if it dies,
-// rebuild the renderer on the WebGL2 backend and rebuild the world with it.
-if (api.backendName === 'WebGPU' && !SHOT) {
-  const fatal = await Promise.race([
-    watchBootErrors(1600),
-    new Promise((r) => setTimeout(() => r(false), 1700)),
-  ]);
-  if (fatal || api.deviceLost) {
-    const fresh = document.createElement('canvas');
-    fresh.id = 'gl';
-    canvasEl.replaceWith(fresh);
-    canvasEl = fresh;
-    api = await createRenderer(canvasEl, true);
-    buildWorld();
-    hud.setBackend(api.backendName);
-    hud.setTitleNote(`Renderer: ${api.backendName} (WebGPU device unavailable \u2014 fell back automatically)`);
-  }
-}
-
-// -------------------------------------------------------------- fragments ----
-function collectFragment(id) {
-  if (S.fragments.has(id)) return;
-  const f = FRAGMENTS.find((x) => x.id === id);
-  if (!f) return;
-  S.fragments.add(id);
-  hud.card('Black box fragment', f.title, f.body, 5);
-  hud.log('Black box fragment', `${f.title} (${S.fragments.size}/17)`, 'frag');
-  sfx.chime();
-}
-
-// -------------------------------------------------------------- dialogue -----
-const dlg = { queue: [], timer: 0, active: false, choiceOpen: false, watchers: [], currentBeat: null };
-function playBeat(name, onDone) {
-  const nodes = BEATS[name];
-  if (!nodes) { if (onDone) onDone(S.flags); return; }
-  dlg.queue.push(...nodes.map((n) => ({ ...n, beat: name })));
-  if (onDone) dlg.watchers.push({ beat: name, cb: onDone });
-  if (!dlg.active) advanceDialogue();
-}
-function fireWatchers() {
-  // a beat is done when none of its nodes are queued or on screen
-  const ready = dlg.watchers.filter((w) =>
-    w.beat !== dlg.currentBeat && !dlg.queue.some((n) => n.beat === w.beat));
-  dlg.watchers = dlg.watchers.filter((w) => !ready.includes(w));
-  for (const w of ready) w.cb(S.flags);
-}
-function advanceDialogue() {
-  const node = dlg.queue.shift();
-  dlg.currentBeat = node ? node.beat : null;
-  if (!node) {
-    // mark inactive BEFORE firing watchers: an onDone that chains the
-    // next beat via playBeat only auto-advances when dlg.active is false
-    dlg.active = false;
-    hud.hideLine();
-    fireWatchers();
-    return;
-  }
-  fireWatchers();
-  dlg.active = true;
-  if (node.choice) {
-    dlg.choiceOpen = true;
-    hud.showChoices(node.choice, (i) => {
-      dlg.choiceOpen = false;
-      const opt = node.choice[i];
-      if (opt.set) Object.assign(S.flags, opt.set);
-      sfx.ui();
-      if (opt.reply) dlg.queue.unshift(...opt.reply.map((n) => ({ ...n, beat: node.beat })));
-      advanceDialogue();
-    });
-    return;
-  }
-  hud.showLine(node.spk, node.text);
-  dlg.timer = 2.1 + node.text.length * 0.052;
-}
-function updateDialogue(dt) {
-  if (!dlg.active || dlg.choiceOpen) return;
-  dlg.timer -= dt;
-  if (dlg.timer <= 0) advanceDialogue();
-}
-
-// -------------------------------------------------------------- upgrades -----
-function offerUpgrade(boundaryIdx) {
-  const cards = UPGRADES[boundaryIdx];
-  if (!cards) return;
-  hud.showUpgrade(boundaryIdx, cards, S.cargo.alloy, (i) => {
-    if (i >= 0) {
-      const c = cards[i];
-      if (S.cargo.alloy >= c.cost) {
-        S.cargo.alloy -= c.cost;
-        c.apply(S.ship.mods, S.ship);
-        hud.log('Refit complete', c.name, '');
-        sfx.chime();
-      } else {
-        hud.log('Not enough alloy', `${c.name} needs ${c.cost} alloy`, 'warn');
-      }
-    }
-  });
-}
-
-// ---------------------------------------------------------------- helpers ----
-function playLullabyOnce(key, variant) {
-  if (S.lullabyPlayed[key]) return;
-  S.lullabyPlayed[key] = true;
-  playLullaby(variant);
-}
-function setGateObjective() {
-  hud.setObjective('Act V · Bring the Light Home', 'Fly to the Farwatch Gate', 'Follow the gold beacon — set the three resonance crystals back into the gate ring and light it');
-}
-function scoreNow() {
-  const full = targets.filter((t) => t.layers.every(Boolean)).length;
-  const bossBonus = S.bossResolution === 'destroyed' ? GRADE.bossDestroyed
-    : S.bossResolution === 'disabled' ? GRADE.bossDisabled
-    : S.bossResolution === 'parley' ? GRADE.bossParley : 0;
-  return S.cargo.data + S.cargo.artifacts * 15 + S.cargo.crystals * 25
-    + S.fragments.size * 10 + full * GRADE.fullSurvey + bossBonus;
-}
-function onShipDown() {
-  hud.log('Skylark lost', 'An Anchorage rescue team is on its way\u2026', 'warn');
-  hud.fade(() => {
-    S.ship.alive = true;
-    S.ship.hull = 60; S.ship.shield = 40; S.ship.fuel = Math.max(S.ship.fuel, 45);
-    S.ship.pos.copy(V3(WORLD.outpost.pos)).add(new THREE.Vector3(240, 30, 60));
-    combat.clear();
-    if (S.act === 3) { S.phase = 'ambushWait'; ambushTimer = 5; }
-    hud.log('Rescued', 'You wake at Meridian Anchorage. Mara: \u201cShip\u2019s patched. Don\u2019t scare me like that again.\u201d', '');
-  });
-}
-function towToOutpost() {
-  hud.fade(() => {
-    S.ship.pos.copy(V3(WORLD.outpost.pos)).add(new THREE.Vector3(240, 30, 60));
-    S.ship.fuel = 40;
-    hud.log('Tow complete', 'An Anchorage tug hauled you back. Fuel topped up to 40', 'warn');
-  });
-}
-
-// F-key hold-to-trigger with the shared one-second cooldown (prototype rule).
-function fHold(dt, seconds, active) {
-  if (S.fCooldown > 0) { S.fCooldown -= dt; return false; }
-  if (active && isHeld('KeyF')) {
-    S.fHold += dt;
-    if (S.fHold >= seconds) { S.fHold = 0; S.fCooldown = 1; return true; }
-  } else S.fHold = 0;
-  return false;
-}
-
-// ------------------------------------------------------------ shot context ---
-const G = {
-  ship: S.ship, shipGroup: null, refs: null, combat: null, surface, hud,
-  shotMode: false, readyAt: 0, animateShot: null, cameraLock: null,
-  applyAct(i) { S.act = i; space.applyRig(i, exposureSink); api.setExposure(exposureSink.exp); api.setBloom(exposureSink.bloom); },
-  setCamera(pos, look) { G.cameraLock = { pos, look }; camera.position.copy(pos); camera.lookAt(look); },
-  enterSurface() { S.mode = 'surface'; surface.state.active = true; api.bind(surface.scene, camera); surface.reset(); },
-};
-G.shipGroup = shipGroup; G.refs = space.refs; G.combat = combat;
-if (SHOT) {
-  hud.begin();
-  S.started = true;
-  setupShot(SHOT, G);
-}
-window.__starward = {
-  state: S, ship: S.ship, world: WORLD, combat, surface, targets, flags: S.flags, tuner, hud, shotReady: false,
-  teleport(px, py, pz, tx, ty, tz) {
-    S.ship.pos.set(px, py, pz);
-    // ship forward is +Z; Matrix4.lookAt builds a camera frame (+Z away
-    // from the target), so eye/target are swapped to face the ship's
-    // nose at (tx, ty, tz) instead of its tail.
-    const m = new THREE.Matrix4().lookAt(new THREE.Vector3(tx, ty, tz), S.ship.pos, new THREE.Vector3(0, 1, 0));
-    S.ship.quat.setFromRotationMatrix(m);
-  },
-  spawnAmbush() {
-    const fwd = shipForward(S.ship, new THREE.Vector3());
-    return combat.spawnAmbush(S.ship.pos.clone(), fwd);
-  },
-};
-
-// ------------------------------------------------------------ boss resolve ---
-function resolveBoss(kind) {
-  if (S.act !== 3) return;
-  setTimeout(() => {
-    if (S.act !== 3) return;
-    S.act = 4; S.phase = 'toGate';
-    playBeat('bossDown');
-    setGateObjective();
-  }, 2400);
-}
-// reroute the combat hook through the shared resolver
-combatHooks.onResolved = (kind) => {
-  S.bossResolution = kind;
-  sfx.boom(true);
-  hud.card('Battle over', kind === 'destroyed' ? 'The Redjaw is destroyed' : kind === 'disabled' ? 'The Redjaw is crippled and silent' : 'Redjaw stands down \u2014 allied',
-    kind === 'parley' ? 'The gatekeepers\u2019 fleet has cleared the lane for you.' : 'The lane is clear. The gate is waiting.');
-  resolveBoss(kind);
-};
-
-// --------------------------------------------------------------- story flow --
-let ambushTimer = -1;
-let gateIgnite = -1;
-function distTo(pos) { return S.ship.pos.distanceTo(pos); }
-
-function updateStory(dt) {
-  const outpostPos = V3(WORLD.outpost.pos);
-  const wreckPos = V3(WORLD.wreck.pos);
-  const ailPos = V3(WORLD.ailriss.pos);
-  const gatePos = V3(WORLD.gate.pos);
-
-  if (S.act === 0 && S.phase === 'depart') {
-    if (distTo(outpostPos) < WORLD.outpost.r + 320) {
-      S.phase = 'dockReady';
-      hud.setObjective('Act I · The Signal That Should Not Exist', 'Dock with Meridian Anchorage', 'The gold beacon marks the Anchorage — close to within 280, then hold F to dock and hand over the key');
-    }
-  } else if (S.act === 1 && S.phase === 'toWreck') {
-    if (distTo(wreckPos) < WORLD.wreck.r + 190) {
-      S.phase = 'scanWreck';
-      collectFragment('frag-wreck-approach');
-      playLullabyOnce('echo', 'echo');
-      playBeat('wreckApproach', () => playBeat('wreckChoice'));
-      hud.setObjective('Act II · The Farwatch Wreck', 'Tuning-scan the Farwatch wreck', 'The beacon marks the wreck — press E to start the tuning scan and recover the black box');
-    }
-  } else if (S.act === 1 && S.phase === 'scanWreck') {
-    const wreck = targets.find((t) => t.id === 'wreck');
-    if (wreck.layers.every(Boolean)) {
-      S.phase = 'wreckDone';
-      playBeat('wreckDone', () => {
-        offerUpgrade(1);
-        S.act = 2; S.phase = 'toAilriss';
-        hud.setObjective('Act III · The Breathing Crystal Fields', 'Fly to Vesper', 'Follow the gold beacon to Vesper — in low orbit, slow down and hold F to land');
-      });
-    }
-  } else if (S.act === 2 && S.phase === 'toAilriss') {
-    if (distTo(ailPos) < WORLD.ailriss.r + 170) S.phase = 'landReady';
-  } else if (S.act === 3 && S.phase === 'ambushWait') {
-    ambushTimer -= dt;
-    if (ambushTimer <= 0) {
-      S.phase = 'fight';
-      const fwd = shipForward(S.ship, new THREE.Vector3());
-      combat.spawnAmbush(S.ship.pos.clone(), fwd);
-      playBeat('ambush');
-      playLullabyOnce('silent', 'silent');
-      hud.setObjective('Act IV · The Truth of the Redjaw', 'Face the Redjaw fleet', 'The beacon marks her flagship — destroy her, cripple her (engines + comms), or parley; the intel you gathered decides the third road', 'J cannon · K missiles (after lock)');
-    }
-  } else if (S.act === 4 && S.phase === 'toGate') {
-    if (distTo(gatePos) < WORLD.gate.r + 300) {
-      S.phase = 'finalePrep';
-      collectFragment('frag-gate');
-      playBeat('gateApproach', () => {
-        playBeat('endingChoice', () => finale());
-      });
-      hud.setObjective('Act V · Bring the Light Home', 'Light the gate', 'Make the final choice before the gate');
-    }
-  }
-}
-
-function finale() {
-  if (S.phase === 'finale' || S.finished) return;
-  S.phase = 'finale';
-  S.ending = S.flags.ending || 'guard';
-  gateIgnite = 0;
-  playLullaby('full');
-  setTimeout(() => {
-    S.finished = true;
-    const { grade, lines } = computeGrade({
-      score: scoreNow(), timeSec: S.clock, fragments: S.fragments.size,
-      bossResolution: S.bossResolution || 'escaped', hull: S.ship.hull, ending: S.ending,
-    });
-    hud.showComplete(grade, S.ending === 'dawn' ? 'Echoes of the Farwatch Gate \u2014 Dawn Broadcast' : 'Echoes of the Farwatch Gate \u2014 The Gravekeeper', lines);
-    S.mode = 'done';
-  }, 6500);
-}
-
-// ------------------------------------------------------------- space frame ---
-const _fwd = new THREE.Vector3();
-const _v = new THREE.Vector3();
-let cannonTimer = 0;
-let lockBeeped = false;
-
-function updateSpace(dt, t) {
-  const steer = steerInput();
-  // tuner owns A/D while it is open
-  if (tuner.active) {
-    const ts = (isHeld('KeyD') ? 1 : 0) - (isHeld('KeyA') ? 1 : 0);
-    tuner.wide = !!S.ship.mods.tuneWide;
-    const done = tuner.update(dt, ts, S.ship.mods.scanMul || 1);
-    hud.showTuner(tuner, t);
-    if (done) {
-      hud.hideTuner();
-      const reward = done.target.rewards[done.layer] || {};
-      if (reward.data) S.cargo.data += reward.data;
-      if (reward.artifact) S.cargo.artifacts += reward.artifact;
-      if (reward.alloy) S.cargo.alloy += reward.alloy;
-      hud.log('Survey complete', `${done.target.name} · ${done.layer === 0 ? 'Surface' : 'Deep'} +${reward.data || 0} data${reward.artifact ? ' · Relic +1' : ''}${reward.alloy ? ` · Alloy +${reward.alloy}` : ''}`);
-      hud.card('Survey complete', done.target.name, done.layer === 0 ? 'Surface scan complete. The deep signal is fainter \u2014 and worth more.' : 'Deep scan complete. Another piece of the Farwatch\u2019s record is back together.');
-      sfx.chime();
-      if (reward.frag) collectFragment(reward.frag);
-    }
-    if (wasPressed('KeyE')) { tuner.cancel(); hud.hideTuner(); }
-  }
-  if (tuner.active) { steer.yaw = 0; steer.pitch = 0; }
-  stepShip(S.ship, steer, dt);
-  shipGroup.position.copy(S.ship.pos);
-  shipGroup.quaternion.copy(S.ship.quat);
-  shipForward(S.ship, _fwd);
-  // engine glow breathes with speed
-  const spdRatio = S.ship.speed / (95 * 2.6);
-  for (const e of shipGroup.userData.engines) e.material.opacity = 0.55 + spdRatio * 0.45;
-  setEngine(Math.min(1, spdRatio + 0.25), steer.boost);
-
-  // weapons
-  cannonTimer -= dt;
-  if (isHeld('KeyJ') && cannonTimer <= 0) {
-    if (combat.fireCannon(S.ship)) cannonTimer = 0.15;
-    else cannonTimer = 0.06;
-  }
-  const lock = combat.updateLock(dt, S.ship, true);
-  if (lock.progress >= 1 && !lockBeeped) { lockBeeped = true; sfx.lock(); }
-  if (lock.progress < 1) lockBeeped = false;
-  if (wasPressed('KeyK')) combat.fireMissile(S.ship);
-  combat.update(dt, S.ship, t);
-  if (lock.target) {
-    shipGroup.userData.turret.lookAt(lock.target.pos);
-  }
-
-  // context F actions: dock / land / warp
-  let hint = '';
-  const outpostPos = V3(WORLD.outpost.pos);
-  const ailPos = V3(WORLD.ailriss.pos);
-  if (S.phase === 'dockReady' || (S.started && !combat.inCombat)) {
-    if (distTo(outpostPos) < WORLD.outpost.r + 120) {
-      hint = 'Hold F to dock with Meridian Anchorage (resupply · repairs)';
-      if (fHold(dt, 1.1, true)) doDock();
-    }
-  }
-  if (S.phase === 'landReady') {
-    if (distTo(ailPos) < WORLD.ailriss.r + 170) {
-      hint = S.ship.speed < 60 ? 'Hold F to land on Vesper' : 'Slow below 60 to land (Space to brake)';
-      if (S.ship.speed < 60 && fHold(dt, 1.4, true)) doLand();
-    }
-  }
-  if (S.act === 3 && S.phase === 'fight' && combat.flagship) {
-    const fd = distTo(combat.flagship.group.position);
-    if (fd > 700) {
-      hint = `Hold F to charge a warp escape (${Math.floor(S.warpCharge)} / 45 s)`;
-      if (isHeld('KeyF')) {
-        S.warpCharge += dt;
-        if (S.warpCharge >= 45) {
-          S.warpCharge = 0;
-          combat.clear();
-          S.bossResolution = 'escaped';
-          hud.card('Warp escape', 'You shook off the Redjaw', 'Redjaw did not follow \u2014 she keeps her lane, and you take yours to the gate.');
-          resolveBoss('escaped');
-        }
-      } else S.warpCharge = Math.max(0, S.warpCharge - dt * 2);
-    }
-  }
-  // survey invitation
-  if (!tuner.active && !combat.inCombat) {
-    const near = nearestTarget(targets, S.ship.pos);
-    if (near.target && near.dist < (near.target.kind === 'planet' ? 190 : 140)) {
-      const layer = nextLayer(near.target);
-      hint = hint || `Press E to run a ${layer === 0 ? 'surface' : 'deep'} tuning scan on ${near.target.name}`;
-      if (wasPressed('KeyE')) {
-        tuner.start(near.target, layer);
-        hud.showTuner(tuner, t);
-      }
-    }
-  }
-  hud.hint(hint);
-
-  // fuel exhaustion tow
-  if (S.ship.fuel <= 0 && S.ship.speed < 32 && S.started) {
-    S.towTimer += dt;
-    if (S.towTimer > 3) { S.towTimer = 0; towToOutpost(); }
-  } else S.towTimer = 0;
-
-  updateStory(dt);
-
-  // camera: chase, with a boost FOV kick
-  if (!G.cameraLock) {
-    _v.set(0, 9.5, -27).applyQuaternion(S.ship.quat).add(S.ship.pos);
-    camera.position.lerp(_v, Math.min(1, dt * 5));
-    _v.copy(S.ship.pos).addScaledVector(_fwd, 55); _v.y += 3;
-    camera.lookAt(_v);
-    const targetFov = steer.boost ? 67 : 58;
-    if (Math.abs(camera.fov - targetFov) > 0.1) {
-      camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 3);
-      camera.updateProjectionMatrix();
-    }
-  }
-  space.update(dt, t, S.ship.pos);
-}
-
-function doDock() {
-  const first = S.phase === 'dockReady';
-  S.ship.fuel = 100;
-  const repaired = Math.min(S.ship.maxHull - S.ship.hull, 40);
-  if (repaired > 0 && S.cargo.data >= 6) { S.cargo.data -= 6; S.ship.hull += repaired; }
-  else if (repaired > 0 && first) S.ship.hull += repaired;
-  hud.log('Anchorage docking', `Fuel refilled${repaired > 0 ? ` · Hull repaired +${Math.round(repaired)}` : ''}`, '');
-  sfx.collect();
-  if (first) {
-    S.phase = 'docked';
-    playBeat('outpost', () => {
-      offerUpgrade(0);
-      S.act = 1; S.phase = 'toWreck';
-      hud.setObjective('Act II · The Farwatch Wreck', 'Fly to the Farwatch wreck', 'Follow the gold beacon — the wreck drifts at the belt\u2019s edge, its signal source still powered');
-    });
-  }
-}
-
-function doLand() {
-  hud.fade(() => {
-    S.mode = 'surface';
-    surface.state.active = true;
-    api.bind(surface.scene, camera);
-    surface.reset();
-    S.phase = 'surface';
-    playBeat('landIntro');
-    playLullabyOnce('crystal', 'crystal');
-    hud.setObjective('Act III · The Breathing Crystal Fields', 'Gather resonance crystals 0 / 3', 'The beacon marks the next crystal · W forward · A/D turn · Space jet-jump · E gather / scan');
-  });
-}
-
-function exitSurface() {
-  const done = questCount() >= 3;
-  hud.fade(() => {
-    surface.state.active = false;
-    S.mode = 'space';
-    api.bind(space.scene, camera);
-    S.ship.pos.copy(V3(WORLD.ailriss.pos)).add(new THREE.Vector3(0, 60, WORLD.ailriss.r + 190));
-    const m = new THREE.Matrix4().lookAt(S.ship.pos, V3(WORLD.gate.pos), new THREE.Vector3(0, 1, 0));
-    S.ship.quat.setFromRotationMatrix(m);
-    if (!done) {
-      S.phase = 'landReady';
-      hud.setObjective('Act III · The Breathing Crystal Fields', 'Land on Vesper again', `${3 - questCount()} resonance crystals still missing`);
-      return;
-    }
-    S.act = 3;
-    S.phase = 'ambushWait';
-    ambushTimer = 7;
-    playBeat('surfaceDone');
-    offerUpgrade(2);
-    hud.setObjective('Act IV · The Truth of the Redjaw', 'Return to orbit', 'Stay sharp \u2014 the open channel just went unnaturally quiet');
-  });
-}
-
-// ----------------------------------------------------------- surface frame ---
-function updateSurface(dt, t) {
-  const input = {
-    f: isHeld('KeyW'), b: isHeld('KeyS'), l: isHeld('KeyA'), r: isHeld('KeyD'),
-    jet: isHeld('Space'), interact: wasPressed('KeyE'),
+function freshState() {
+  return {
+    hull: 100, hullMax: 100,
+    shield: 50, shieldMax: 50,
+    fuel: 100, fuelMax: 100,
+    data: 20, artifacts: 0, alloy: 10, crystals: 0,
+    missiles: 6,
+    fragments: new Set(),
+    flags: {},
+    mods: new Set(),
+    blackboxes: 0,
+    surveys: 0,
+    fightersDown: 0,
+    flagshipOutcome: null,
+    ending: null,
+    lastDamageAt: -99,
+    tuning: null,
   };
-  surface.update(dt, input, t);
-  camera.position.copy(surface.state.camPos);
-  if (surface.state.lookTarget) camera.lookAt(surface.state.lookTarget);
-  let hint = surface.state.hint || '';
-  if (surface.state.nearLander) {
-    hint = questCount() >= 3 ? 'Hold F to return to orbit' : 'Hold F to return to orbit (crystals not all gathered)';
-    if (fHold(dt, 1.2, true)) exitSurface();
+}
+
+// Refit effects fold into a tuning object the other modules read.
+function computeTuning(state) {
+  const t = {
+    cruiseSpeed: 120, boostSpeed: 330,
+    boostFuelPerSecond: 0.55, cruiseFuelPerSecond: 0.045,
+    cannonCooldown: 0.16, cannonDamage: 2.6,
+    scanWindow: 0.16, missileLockSeconds: COMBAT_TUNING.missileLockSeconds,
+  };
+  if (state.mods.has('ion-spurs')) { t.boostSpeed *= 1.18; t.boostFuelPerSecond *= 0.75; }
+  if (state.mods.has('long-ear')) t.scanWindow = 0.26;
+  if (state.mods.has('rapid-cannon')) t.cannonCooldown *= 0.65;
+  if (state.mods.has('crystal-lens')) t.cannonDamage *= 1.4;
+  if (state.mods.has('missile-racks')) t.missileLockSeconds *= 0.7;
+  if (state.mods.has('quiet-drive')) t.cruiseFuelPerSecond *= 0.5;
+  return t;
+}
+
+function applyRefit(state, id) {
+  state.mods.add(id);
+  if (id === 'shield-weave') { state.shieldMax += 30; state.shield = state.shieldMax; }
+  if (id === 'thick-hull') { state.hullMax += 30; state.hull += 30; }
+  if (id === 'deep-tanks') { state.fuelMax += 40; state.fuel += 40; }
+  if (id === 'missile-racks') state.missiles += 6;
+  state.tuning = computeTuning(state);
+}
+
+const v3 = (arr) => new THREE.Vector3(arr[0], arr[1], arr[2]);
+
+// ---------------------------------------------------------------------------
+// Boot
+// ---------------------------------------------------------------------------
+async function boot() {
+  initInput();
+  initHud();
+  const state = freshState();
+  state.tuning = computeTuning(state);
+  Game.state = state;
+
+  const canvasHost = document.getElementById('game-canvas-host');
+  let canvas = document.createElement('canvas');
+  canvas.id = 'game-canvas';
+  canvasHost.appendChild(canvas);
+  const forceGL = params.get('forcegl') === '1' || sessionStorage.getItem('starward-forcegl') === '1';
+  let renderer;
+  try {
+    renderer = await createRenderer(canvas, { forceWebGL: forceGL });
+  } catch (err) {
+    console.warn('primary renderer failed, forcing WebGL2', err);
+    canvas.remove();
+    canvas = document.createElement('canvas');
+    canvas.id = 'game-canvas';
+    canvasHost.appendChild(canvas);
+    renderer = await createRenderer(canvas, { forceWebGL: true });
   }
-  hud.hint(hint);
-  hud.setProgress(`Resonance crystals ${questCount()} / 3 · Jet fuel ${Math.round(surface.state.jetFuel)}%`);
-}
+  document.getElementById('backend-badge').textContent = `renderer: ${RenderState.backend}${RenderState.usingPost ? '' : ''}`;
 
-// ------------------------------------------------------- quest guidance ----
-// The current main-line objective: a world position, a name for the marker
-// and the action the player should take there. Drives the gold beacon in
-// the world, the on-screen nav marker and the course line.
-const _qt = new THREE.Vector3();
-function questTarget() {
-  if (S.finished && !SHOT) return null;
-  if (!S.started && !SHOT) return null;
-  if (S.mode === 'surface') {
-    const c = surface.clusters.find((k) => k.quest && !k.taken);
-    if (c) { _qt.set(c.x, surface.groundHeight(c.x, c.z) + 6, c.z); return { pos: _qt, name: 'Resonance Crystal', action: 'Walk up and press E to gather', r: 8 }; }
-    _qt.copy(surface.lander.position);
-    return { pos: _qt, name: 'Lander', action: 'Hold F to return to orbit', r: 10 };
-  }
-  if (S.mode !== 'space' && S.mode !== 'done' && !SHOT) return null;
-  if (S.act === 0) { _qt.copy(V3(WORLD.outpost.pos)); return { pos: _qt, name: 'Meridian Anchorage', action: S.phase === 'dockReady' ? 'Hold F to dock' : 'Fly to the beacon', r: WORLD.outpost.r }; }
-  if (S.act === 1) { _qt.copy(V3(WORLD.wreck.pos)); return { pos: _qt, name: 'Farwatch Wreck', action: S.phase === 'scanWreck' ? 'Press E to run the tuning scan' : 'Fly to the beacon', r: WORLD.wreck.r }; }
-  if (S.act === 2) { _qt.copy(V3(WORLD.ailriss.pos)); return { pos: _qt, name: 'Vesper', action: S.phase === 'landReady' ? 'Hold F to land' : 'Fly to the beacon', r: WORLD.ailriss.r }; }
-  if (S.act === 3 && combat.flagship && !combat.flagship.resolved) { _qt.copy(combat.flagship.group.position); return { pos: _qt, name: 'Redjaw Flagship', action: 'J cannon · K missiles after lock', r: 55 }; }
-  if (S.act === 4) { _qt.copy(V3(WORLD.gate.pos)); return { pos: _qt, name: 'Farwatch Gate', action: 'Make the final choice', r: WORLD.gate.r }; }
-  return null;
-}
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(PALETTE.deepSpace);
+  scene.fog = new THREE.FogExp2(ACT_MOODS[0].fog, 0.000011);
+  Game.scene = scene;
+  const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.5, 40000);
+  Game.camera = camera;
+  attachEnvironment(scene, renderer);
+  buildWorld(scene);
+  buildPipeline(renderer, scene, camera);
+  buildBeacon(scene);
+  initShip(World.ship, v3(ANCHORS.headquarters.position).add(new THREE.Vector3(120, 40, 420)), -2.2);
+  applyMood(0);
 
-const _pv = new THREE.Vector3();
-function updateGuidance(t) {
-  const qt = questTarget();
-  const activeScene = S.mode === 'surface' ? surface.scene : space.scene;
-  if (qt) {
-    if (beacon.group.parent !== activeScene) activeScene.add(beacon.group);
-    beacon.group.visible = true;
-    beacon.place(qt.pos, qt.r);
-    beacon.update(t);
-  } else beacon.group.visible = false;
-  if (!qt) { hud.navMarker(null); hud.course(''); return; }
-  _pv.copy(qt.pos).project(camera);
-  const behind = _pv.z > 1;
-  let nx = _pv.x, ny = _pv.y;
-  if (behind) { nx = -nx; ny = -ny; }
-  const W = window.innerWidth, H = window.innerHeight;
-  const off = behind || Math.abs(nx) > 0.93 || Math.abs(ny) > 0.88;
-  let px, py, ang = 0;
-  if (!off) {
-    px = (nx * 0.5 + 0.5) * W;
-    py = (-ny * 0.5 + 0.5) * H;
-  } else {
-    const cx = Math.max(-0.86, Math.min(0.86, nx));
-    const cy = Math.max(-0.8, Math.min(0.8, ny));
-    px = (cx * 0.5 + 0.5) * W;
-    py = (-cy * 0.5 + 0.5) * H;
-    ang = Math.atan2(nx, ny) * 180 / Math.PI;
-  }
-  const d = Math.round(S.mode === 'surface' ? surface.state.pos.distanceTo(qt.pos) : distTo(qt.pos));
-  hud.navMarker({ visible: true, x: px, y: py, angle: ang, offscreen: off, text: `${qt.name} · ${d}` });
-  hud.course(`◇ ${qt.name} · ${d} — ${qt.action}`);
-}
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+  window.addEventListener('error', (e) => {
+    if (/device|webgpu|gpu/i.test(String(e.message || ''))) noteRenderError();
+  });
+  canvas.addEventListener('click', () => { initAudio(); Dialogue.advance(); });
+  window.addEventListener('keydown', (e) => {
+    initAudio();
+    if (e.code === 'Space') Dialogue.advance();
+  });
 
-// ------------------------------------------------------------------- loop ----
-const clockEl = new THREE.Clock();
-let elapsed = 0;
-let shotFrozen = false;
-space.applyRig(0, exposureSink);
-
-function radarPoints() {
-  const pts = [];
-  for (const p of space.refs.planets) pts.push({ pos: p.group.position, color: '#37c8ff', r: 2.5 });
-  pts.push({ pos: V3(WORLD.outpost.pos), color: '#f5c86b', r: 3.5 });
-  pts.push({ pos: V3(WORLD.citadel.pos), color: '#f5c86b', r: 3.5 });
-  pts.push({ pos: V3(WORLD.wreck.pos), color: '#b78cff', r: 3 });
-  pts.push({ pos: V3(WORLD.gate.pos), color: '#ffe9a8', r: 4 });
-  if (combat.flagship && !combat.flagship.resolved) pts.push({ pos: combat.flagship.group.position, color: '#ff5a3c', r: 4 });
-  for (const f of combat.fighters) pts.push({ pos: f.group.position, color: '#ff9a5c', r: 2 });
-  return pts;
-}
-
-function frame() {
-  const dt = Math.min(0.05, clockEl.getDelta());
-  const t = elapsed += dt;
-  if (S.started && !S.finished && S.mode !== 'title') S.clock += dt;
-
-  if (SHOT) {
-    if (!shotFrozen) {
-      if (G.animateShot) G.animateShot(t);
-      space.update(dt, t, S.ship.pos);
-      if (t >= G.readyAt) { shotFrozen = true; window.__starward.shotReady = true; }
+  Dialogue.onEvent((ev) => {
+    if (ev.type === 'choice') {
+      if (ev.flag === 'trust') { Game.state.flags.trust = true; }
+      if (ev.flag === 'decode') { Game.state.flags.decodedPrivately = true; }
+      if (ev.flag === 'echoAboard') { Game.state.flags.echoAboard = true; }
+      if (ev.flag === 'echoRest') { Game.state.flags.echoRest = true; Game.state.flags.trueGateCoords = true; }
     }
-    updateGuidance(t);
-    api.render();
+  });
+
+  if (shotMode) {
+    Game.mode = 'space';
+    setupShot(shotMode, Game, World);
+  } else {
+    Game.mode = 'title';
+    document.getElementById('title-screen').classList.add('visible');
+    document.getElementById('start-btn').addEventListener('click', startGame);
+  }
+  exposeHooks();
+  requestAnimationFrame(loop);
+}
+
+export function startGame() {
+  if (Game.mode !== 'title') return;
+  initAudio();
+  document.getElementById('title-screen').classList.remove('visible');
+  Game.mode = 'space';
+  Game.startedAt = performance.now();
+  setStage('to-buoy');
+  playLullaby('signal');
+  Dialogue.play(SCRIPTS.intro);
+  logDiscovery('Distress signal logged — Farwatch carrier wave.', 'story');
+}
+
+// Safety belt: a dying WebGPU device under a software rasteriser throws
+// every frame. If that happens early, reload once on the WebGL2 path.
+function noteRenderError() {
+  Game.fatalRenderErrors += 1;
+  if (Game.fatalRenderErrors > 4 && RenderState.backend === 'webgpu' && !sessionStorage.getItem('starward-forcegl')) {
+    sessionStorage.setItem('starward-forcegl', '1');
+    location.search = `?forcegl=1${shotMode ? `&shot=${shotMode}` : ''}`;
+  }
+}
+
+function applyMood(act) {
+  const mood = ACT_MOODS[act];
+  if (!mood || !Game.scene) return;
+  Game.act = act;
+  World.sun.color.setHex(mood.key);
+  Game.scene.fog.color.setHex(mood.fog);
+  if (RenderState.renderer) RenderState.renderer.toneMappingExposure = mood.exposure;
+}
+
+function setStage(stage) {
+  Game.stage = stage;
+  const actFor = { 'to-buoy': 0, 'to-anchorage': 0, 'to-wreck': 1, 'to-vesper': 2, surface: 2, ambush: 3, 'to-gate': 4, 'gate-final': 4, ended: 4 };
+  if (actFor[stage] !== undefined) applyMood(actFor[stage]);
+  refreshObjectiveAndBeacon();
+}
+
+function refreshObjectiveAndBeacon() {
+  const s = Game.state;
+  const stage = Game.stage;
+  const actNames = ['Act I — The Signal That Should Not Exist', 'Act II — The Farwatch Wreck', 'Act III — The Breathing Crystal Fields', 'Act IV — Redjaw\'s Truth', 'Act V — Bring the Light Home'];
+  let objective = '';
+  let target = null;
+  const actIdx = Game.act;
+  if (Game.mode === 'surface') {
+    const parts = World.surfaceParts;
+    const core = currentCore(parts);
+    if (core && !Surface.storm.active) {
+      objective = 'Collect the core crystals in the order they sing.';
+      target = { name: 'Resonant Crystal', position: core.group.position.clone().add(new THREE.Vector3(0, SURFACE_OFFSET_Y, 0)), action: 'Walk to the crystal — hold E to collect', scale: 16, diamondHeight: 14, ringLift: 1 };
+    } else {
+      objective = Surface.storm.active ? 'The storm is here — get back to the lander!' : 'Return to the lander.';
+      target = { name: 'Lander', position: parts.lander.position.clone().add(new THREE.Vector3(0, SURFACE_OFFSET_Y, 0)), action: 'Hold F at the lander to lift off', scale: 14, diamondHeight: 16, ringLift: 1 };
+    }
+  } else if (stage === 'to-buoy') {
+    objective = 'Follow the gold beacon to the signal buoy and tune its signal.';
+    target = { name: 'Signal Buoy', position: v3(ANCHORS.signalBuoy.position), action: 'Hold E to tune the signal — steer the receiver with A/D', scale: 40 };
+  } else if (stage === 'to-anchorage') {
+    objective = 'Resupply at Meridian Anchorage. Director Shaw is waiting for your report.';
+    target = { name: 'Meridian Anchorage', position: v3(ANCHORS.outpost.position), action: 'Hold F inside the dock ring to dock', scale: 150 };
+  } else if (stage === 'to-wreck') {
+    const nextBox = World.surveyObjects.find((o) => o.kind === 'blackbox' && !o.done);
+    if (nextBox && Game.wreckGreeted) {
+      objective = `Recover the black-box fragments (${s.blackboxes}/3). The escape pod is optional — and alive.`;
+      target = { name: nextBox.name, position: nextBox.position, action: 'Hold E to tune the fragment — A/D to align', scale: 34 };
+    } else {
+      objective = 'Fly to the Farwatch wreck. Mind the drifting debris.';
+      target = { name: 'Farwatch Wreck', position: v3(ANCHORS.wreck.position), action: 'Fly to the wreck', scale: 90 };
+    }
+  } else if (stage === 'to-vesper') {
+    objective = 'Carry the search to Vesper. Land in the crystal fields.';
+    target = { name: 'Vesper', position: v3(ANCHORS.vesper.position), action: 'Brake below 60 inside the orbit band — hold F to land', scale: 240 };
+  } else if (stage === 'ambush') {
+    objective = 'Redjaw. Destroy his core, disable engines and comms, or hail him with the truth.';
+    target = Combat.flagship ? { name: 'Redjaw Flagship', position: () => Combat.flagship.position, action: 'J cannon · K missile after lock · N to hail if you carry the truth', scale: 90 } : null;
+  } else if (stage === 'to-gate' || stage === 'gate-final') {
+    objective = 'The Farwatch Gate is waking. Three crystals, one decision.';
+    target = { name: 'Farwatch Gate', position: v3(ANCHORS.gate.position), action: stage === 'gate-final' ? 'Hold F at the Gate cradle to decide' : 'Fly to the Farwatch Gate', scale: 380 };
+  } else if (stage === 'ended') {
+    objective = 'Free roam. The lanes are yours, Navigator.';
+    target = null;
+  }
+  setObjective(actNames[actIdx] || '', objective);
+  if (target) setBeaconTarget(target); else setBeaconTarget(null);
+}
+
+// ---------------------------------------------------------------------------
+// Fragments, trade, refits
+// ---------------------------------------------------------------------------
+export function gainFragment(id) {
+  const s = Game.state;
+  if (s.fragments.has(id)) return;
+  s.fragments.add(id);
+  const frag = fragmentById(id);
+  if (frag) {
+    showDiscoveryCard(`Fragment ${s.fragments.size}/17 — ${frag.title}`, frag.text, 6);
+    logDiscovery(`Fragment recovered: ${frag.title}`, 'fragment');
+  }
+  Sfx.collect();
+}
+
+function openTrade(stationName) {
+  Game.mode = 'docked';
+  Game.dockedAt = stationName;
+  const panel = document.getElementById('trade-panel');
+  panel.classList.add('visible');
+  document.getElementById('trade-title').textContent = `${stationName} — Dock Services`;
+  renderTrade();
+}
+function renderTrade() {
+  const s = Game.state;
+  document.getElementById('trade-wallet').textContent = `Data ${Math.floor(s.data)} · Alloy ${Math.floor(s.alloy)} · Missiles ${s.missiles}`;
+  document.getElementById('trade-fuel').disabled = s.data < 5 || s.fuel >= s.fuelMax;
+  document.getElementById('trade-repair').disabled = s.alloy < 3 || s.hull >= s.hullMax;
+  document.getElementById('trade-missile').disabled = s.alloy < 2;
+}
+function closeTrade() {
+  document.getElementById('trade-panel').classList.remove('visible');
+  Game.mode = 'space';
+  Game.dockedAt = null;
+  Sfx.dock();
+}
+function wireTradeButtons() {
+  const s = Game.state;
+  document.getElementById('trade-fuel').addEventListener('click', () => { if (s.data >= 5 && s.fuel < s.fuelMax) { s.data -= 5; s.fuel = Math.min(s.fuelMax, s.fuel + 20); renderTrade(); } });
+  document.getElementById('trade-repair').addEventListener('click', () => { if (s.alloy >= 3 && s.hull < s.hullMax) { s.alloy -= 3; s.hull = Math.min(s.hullMax, s.hull + 15); renderTrade(); } });
+  document.getElementById('trade-missile').addEventListener('click', () => { if (s.alloy >= 2) { s.alloy -= 2; s.missiles += 1; renderTrade(); } });
+  document.getElementById('trade-leave').addEventListener('click', () => {
+    const wasAnchorage = Game.dockedAt === 'Meridian Anchorage';
+    closeTrade();
+    if (wasAnchorage && Game.stage === 'to-anchorage') {
+      setStage('to-wreck');
+      maybeShowRefit(1);
+    }
+  });
+}
+
+function maybeShowRefit(act) {
+  if (Game.refitsShown.has(act)) return;
+  const entry = REFITS.find((r) => r.act === act);
+  if (!entry) return;
+  Game.refitsShown.add(act);
+  const panel = document.getElementById('refit-panel');
+  const wrap = document.getElementById('refit-options');
+  wrap.innerHTML = '';
+  document.getElementById('refit-title').textContent = `Refit — Act ${act} salvage rights: choose one`;
+  for (const opt of entry.options) {
+    const btn = document.createElement('button');
+    btn.className = 'refit-btn';
+    btn.innerHTML = `<b>${opt.name}</b><span>${opt.desc}</span>`;
+    btn.addEventListener('click', () => {
+      applyRefit(Game.state, opt.id);
+      panel.classList.remove('visible');
+      toast(`Refit installed: ${opt.name}`, 3);
+      logDiscovery(`Refit installed: ${opt.name}`, 'info');
+      Game.mode = 'space';
+    });
+    wrap.appendChild(btn);
+  }
+  Game.mode = 'refit';
+  panel.classList.add('visible');
+}
+
+// ---------------------------------------------------------------------------
+// Quest event handlers
+// ---------------------------------------------------------------------------
+function onScanComplete(target, quality) {
+  const s = Game.state;
+  s.fuel = Math.max(0, s.fuel - 1.2);
+  const bonus = Math.round(quality * 6);
+  if (target.kind === 'planet-surface') {
+    target.planet.surveyedSurface = true;
+    s.surveys += 1;
+    s.data += target.planet.def.data + bonus;
+    logDiscovery(`${target.planet.def.name} surface mapped: +${target.planet.def.data + bonus} data`, 'survey');
+    showDiscoveryCard(`${target.planet.def.name} — Surface`, `Survey data banked (+${target.planet.def.data + bonus}). A deep scan will take longer — and pay stranger.`, 4);
+  } else if (target.kind === 'planet-deep') {
+    target.planet.surveyedDeep = true;
+    s.surveys += 1;
+    const def = target.planet.def;
+    if (def.deepPrize === 'fragment' && def.fragmentId) {
+      gainFragment(def.fragmentId);
+    } else if (def.deepPrize === 'artifact' || def.id === 'vesper') {
+      s.artifacts += 1;
+      showDiscoveryCard(`${def.name} — Deep Layer`, 'A Precursor artifact, cold and patient. The Union pays well for patience: +1 artifact.', 4);
+      logDiscovery(`${def.name} deep scan: artifact recovered`, 'survey');
+    } else {
+      s.alloy += 12;
+      showDiscoveryCard(`${def.name} — Deep Layer`, 'Rich alloy veins charted and claimed: +12 alloy.', 4);
+      logDiscovery(`${def.name} deep scan: +12 alloy`, 'survey');
+    }
+  } else if (target.kind === 'buoy') {
+    target.object.done = true;
+    gainFragment('frag-signal');
+    Dialogue.play(SCRIPTS.buoyScanned, () => {
+      Dialogue.play(SCRIPTS.shawFirstCall, () => setStage('to-anchorage'));
+    });
+    playLullaby('echo');
+  } else if (target.kind === 'blackbox') {
+    target.object.done = true;
+    s.blackboxes += 1;
+    gainFragment(`frag-blackbox-${s.blackboxes}`);
+    if (target.object.group) target.object.group.visible = false;
+    if (s.blackboxes >= 3) {
+      Dialogue.play(SCRIPTS.blackboxChoice, () => { setStage('to-vesper'); maybeShowRefit(2); });
+    }
+    refreshObjectiveAndBeacon();
+  } else if (target.kind === 'pod') {
+    target.object.done = true;
+    s.fuel = Math.max(0, s.fuel - 6);
+    s.flags.podRescued = true;
+    Dialogue.play(SCRIPTS.podRescue);
+    gainFragment('frag-pod');
+  }
+}
+
+function onPlayerDamage(amount) {
+  const s = Game.state;
+  s.lastDamageAt = Game.clock;
+  if (s.shield > 0) {
+    const absorbed = Math.min(s.shield, amount);
+    s.shield -= absorbed;
+    amount -= absorbed;
+    if (absorbed > 0) Sfx.shieldHit();
+  }
+  if (amount > 0) {
+    s.hull -= amount;
+    Sfx.hit();
+    if (s.hull <= 0) onShipDestroyed();
+  }
+  World.ship.userData.shield.visible = s.shield > 0 && Game.stage === 'ambush';
+}
+
+function onShipDestroyed() {
+  const s = Game.state;
+  toast('The Kestrel breaks up — a Union tug fishes you out of the dark.', 5);
+  logDiscovery('Ship lost. Recovered by Union tug; 10% of data claimed as salvage fee.', 'danger');
+  s.data = Math.floor(s.data * 0.9);
+  s.hull = s.hullMax * 0.55;
+  s.shield = s.shieldMax * 0.5;
+  if (Combat.active) { cleanupCombat(Game.scene); Combat.active = false; Combat.resolved = null; }
+  World.ship.position.copy(v3(ANCHORS.headquarters.position)).add(new THREE.Vector3(120, 40, 420));
+  Ship.speed = 40;
+}
+
+function onFlagshipResolved(outcome) {
+  const s = Game.state;
+  s.flagshipOutcome = outcome;
+  if (outcome === 'destroyed') s.data += 25;
+  if (outcome === 'disabled') s.data += 15;
+  gainFragment('frag-flagship');
+  const after = () => {
+    Dialogue.play(SCRIPTS.beaconReveal, () => { gainFragment('frag-beacon'); setStage('to-gate'); });
+    playLullaby('silent');
+  };
+  if (outcome === 'disabled') {
+    Dialogue.play([
+      { who: 'redjaw', text: 'Enough! Engines dead, comms dead — you shoot like your father, girl: precise and rude. My ship is yours. Do what the Union would do.' },
+      { choice: [
+        { label: '"The Union would cage you. I am not the Union. Go — and keep holding that corridor." (Ally)', flag: 'allyRedjaw', reply: [
+          { who: 'redjaw', text: 'Seventeen years I waited for someone to say that. My guns are yours at the Gate, Clara Hale. Call, and Redjaw answers.' },
+        ] },
+        { label: '"You will answer to a Union court, Captain Crane." (Hand over)', flag: 'handOver', reply: [
+          { who: 'redjaw', text: 'A court. Elias would laugh himself hoarse. Very well — tow me in, Navigator. But when the Gate wakes, remember whose guns you gave away.' },
+        ] },
+      ] },
+    ], after);
+    Dialogue.onEvent((ev) => {
+      if (ev.type === 'choice' && ev.flag === 'allyRedjaw') s.flags.redjawAlly = true;
+      if (ev.type === 'choice' && ev.flag === 'handOver') s.flags.trust = true;
+    });
+  } else if (outcome === 'negotiated') {
+    after();
+  } else if (outcome === 'destroyed') {
+    logDiscovery('Redjaw flagship destroyed. His watch is over.', 'danger');
+    after();
+  } else if (outcome === 'escaped') {
+    toast('Jump complete — you outran Redjaw, but the corridor question remains.', 4);
+    after();
+  }
+  cleanupCombat(Game.scene);
+}
+
+function hailRedjaw() {
+  const s = Game.state;
+  if (!negotiationAvailable(s)) {
+    toast('Redjaw answers with static. (Negotiation needs: private decode + 6 fragments.)', 3);
     return;
   }
-
-  // exposure / bloom ease toward the act rig
-  api.setExposure(api.renderer.toneMappingExposure + (exposureSink.exp - api.renderer.toneMappingExposure) * Math.min(1, dt * 2));
-  if (api.bloomNode) api.bloomNode.strength.value += (exposureSink.bloom - api.bloomNode.strength.value) * Math.min(1, dt * 2);
-  space.applyRig(S.act, exposureSink);
-
-  // gate ignition sequence
-  if (gateIgnite >= 0) {
-    gateIgnite += dt;
-    const nodes = space.refs.gate.userData.nodes;
-    const glows = space.refs.gate.userData.nodeGlows || [];
-    const lit = Math.min(nodes.length, Math.floor(gateIgnite * 1.8));
-    nodes.forEach((nd, i) => { nd.material.emissiveIntensity = i < lit ? 3.6 : 0.25; });
-    glows.forEach((gl, i) => { gl.material.opacity = i < lit ? 0.75 : 0; });
-    space.refs.gate.userData.heart.material.opacity = Math.min(0.6, gateIgnite * 0.09);
-    space.refs.gate.userData.inner.rotation.z += dt * 0.22;
-  }
-
-  if (!S.started && !SHOT) {
-    // title backdrop: a slow orbit of the citadel
-    const c = V3(WORLD.citadel.pos);
-    camera.position.set(c.x + Math.cos(t * 0.05) * 620, c.y + 150, c.z + Math.sin(t * 0.05) * 620);
-    camera.lookAt(c);
-    space.update(dt, t, c);
-  }
-  if (S.mode === 'space' || S.mode === 'done') updateSpace(dt, t);
-  else if (S.mode === 'surface') updateSurface(dt, t);
-  updateDialogue(dt);
-
-  // global keys
-  if (wasPressed('Tab')) {
-    const open = hud.toggleJournal();
-    if (open) hud.renderJournal(FRAGMENTS, S.fragments);
-  }
-  if (dlg.choiceOpen) {
-    if (wasPressed('Digit1')) hud.pickChoice(0);
-    if (wasPressed('Digit2')) hud.pickChoice(1);
-    if (wasPressed('Digit3')) hud.pickChoice(2);
-  } else if (hud.els.upgrade && !hud.els.upgrade.classList.contains('hidden')) {
-    if (wasPressed('Digit1')) hud.pickUpgrade(0);
-    if (wasPressed('Digit2')) hud.pickUpgrade(1);
-    if (wasPressed('Digit3')) hud.pickUpgrade(2);
-    if (wasPressed('Digit0')) hud.skipUpgrade();
-  }
-  if (wasPressed('KeyR') && (S.finished || S.mode === 'done')) location.reload();
-
-  // hud frame render
-  const lock = combat.updateLock(0, S.ship, false);
-  shipForward(S.ship, _fwd);
-  const sc = surveyCount(targets);
-  const boss = combat.flagship && !combat.flagship.resolved ? combat.flagship : null;
-  hud.render({
-    ship: S.ship, dt,
-    cargo: S.cargo,
-    clock: `${String(Math.floor(S.clock / 60)).padStart(2, '0')}:${String(Math.floor(S.clock % 60)).padStart(2, '0')}`,
-    surveyText: `${sc.done} / ${sc.total}`,
-    fragText: `${S.fragments.size} / 17`,
-    forward: _fwd,
-    lockText: boss || combat.fighters.length
-      ? (lock.progress >= 1 ? `Locked: ${lock.target ? (lock.target.kind === 'flagship' ? 'Redjaw core' : 'Fighter') : ''} \u2014 K fires missiles` : lock.target ? `Locking ${Math.round(lock.progress * 100)}%` : 'No lock')
-      : 'No lock',
-    boss: boss ? { hp: boss.hp, maxHp: boss.maxHp } : null,
-    bossSub: boss ? `Engines ${boss.enginesAlive > 0 ? 'intact' : 'destroyed'} · Comms ${boss.commsAlive ? 'intact' : 'destroyed'} · Destroy / cripple / parley` : '',
-    radarPoints: radarPoints(),
+  Combat.ceasefire = true;
+  const lines = [
+    { who: 'clara', text: 'Silas Crane. Stand down and listen. I decoded my father\'s black box myself — all of it. "The Gate is not a door to walk through. It is a door that must be kept shut." You carried him off the Farwatch. You have held his corridor for seventeen years.' },
+    { who: 'redjaw', text: '…Say that again. The corridor line. Nobody alive knows that line but me and a dead man.' },
+    { who: 'clara', text: 'Not dead enough, Captain. His memory rides in my ship\'s AI, and his daughter is done being filed. Stand down. We hold the corridor together, or the Union holds it alone — your choice, like it was his.' },
+    { choice: [
+      { label: '"Together, then." (Redjaw allies)', flag: 'allyRedjaw', reply: [
+        { who: 'redjaw', text: 'Together. Hah. Elias Hale\'s daughter, blackmailing me with my own loyalty. Guns cold, Kestrel. I will see you at the Gate — and girl, I will bring the good missiles.' },
+      ] },
+      { label: '"Stand down and withdraw." (Redjaw leaves)', flag: 'redjawWithdraws', reply: [
+        { who: 'redjaw', text: 'Withdraw. Seventeen years, and the corridor ends with an order I actually want to obey. The lane is yours, Navigator. Keep it shut.' },
+      ] },
+    ] },
+  ];
+  Dialogue.play(lines, () => {
+    resolveNegotiated();
+    onFlagshipResolved('negotiated');
   });
-  // quest guidance: beacon in the world, nav marker + course line on the HUD
-  updateGuidance(t);
-
-  api.render();
-  endFrame();
+  Dialogue.onEvent((ev) => {
+    if (ev.type === 'choice' && ev.flag === 'allyRedjaw') s.flags.redjawAlly = true;
+  });
 }
-api.renderer.setAnimationLoop(frame);
+
+function gateDecision() {
+  const s = Game.state;
+  if (s.crystals < 3) {
+    toast(`The Gate cradle needs all three core crystals (${s.crystals}/3).`, 3);
+    return;
+  }
+  Dialogue.play([
+    { who: 'beacon', text: 'Cradle charged. Three crystals, one lullaby, two ways to end this. Whatever you choose, Navigator — I am, in every sense that matters, with you.' },
+    { choice: [
+      { label: 'Close the Gate. Keep the secret. (Ending: The Light That Stays)', flag: 'endingClose', reply: [] },
+      { label: 'Open the Gate — with every log published. (Ending: First Light)', flag: 'endingOpen', reply: [] },
+    ] },
+  ], () => {
+    const ending = s.flags.endingOpen ? 'open' : 'close';
+    s.ending = ending;
+    Dialogue.play(ending === 'open' ? SCRIPTS.endingOpen : SCRIPTS.endingClose, () => showEndScreen());
+    playLullaby('full');
+    // Light the gate nodes segment by segment for the finale.
+    World.gate.userData.nodeLights.forEach((n, i) => {
+      setTimeout(() => { n.material.emissiveIntensity = 3.2; }, i * 160);
+    });
+  });
+  Dialogue.onEvent((ev) => {
+    if (ev.type === 'choice' && ev.flag === 'endingOpen') s.flags.endingOpen = true;
+    if (ev.type === 'choice' && ev.flag === 'endingClose') s.flags.endingClose = true;
+  });
+}
+
+export function computeScore() {
+  const s = Game.state;
+  const score = Math.floor(s.data)
+    + s.artifacts * SCORING.artifactPoints
+    + s.crystals * SCORING.crystalPoints
+    + (s.flagshipOutcome === 'destroyed' ? SCORING.flagshipDestroyedPoints : 0)
+    + s.surveys * SCORING.surveyCompletePoints
+    + s.fragments.size * SCORING.fragmentPoints
+    + (s.ending ? SCORING.endingPoints : 0);
+  let rank = 'C';
+  if (s.fragments.size >= 17 && s.flagshipOutcome !== 'escaped' && s.ending) rank = 'S';
+  else if (score >= 240) rank = 'A';
+  else if (score >= 160) rank = 'B';
+  return { score, rank };
+}
+
+function showEndScreen() {
+  const s = Game.state;
+  const { score, rank } = computeScore();
+  const seconds = Math.floor(Game.clock);
+  const panel = document.getElementById('end-screen');
+  document.getElementById('end-title').textContent = s.ending === 'open' ? 'Ending — First Light' : 'Ending — The Light That Stays';
+  document.getElementById('end-stats').innerHTML =
+    `Rank <b>${rank}</b> · Score <b>${score}</b><br>` +
+    `Fragments ${s.fragments.size}/17 · Surveys ${s.surveys} · Crystals ${s.crystals}/3<br>` +
+    `Redjaw: ${s.flagshipOutcome || '—'} · Time ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} · Hull ${Math.max(0, Math.round(s.hull))}%`;
+  panel.classList.add('visible');
+  Game.mode = 'ended';
+  setStage('ended');
+  document.getElementById('roam-btn').addEventListener('click', () => {
+    panel.classList.remove('visible');
+    Game.mode = 'space';
+  }, { once: true });
+}
+
+// ---------------------------------------------------------------------------
+// Per-frame updates
+// ---------------------------------------------------------------------------
+function updateSpace(dt) {
+  const s = Game.state;
+  const shipGroup = World.ship;
+  const scanning = updateScan(dt, shipGroup.position, World, s, { onComplete: onScanComplete });
+  // While a scan is engaged, A/D tunes the receiver instead of steering.
+  const effectiveDt = scanning.scanning ? 0 : dt;
+  if (!scanning.scanning) {
+    updateShip(dt, s, World.obstacles, (ob) => {
+      onPlayerDamage(6);
+      toast(`Hull scrape on ${ob.name}.`, 2);
+    });
+    s.fuel = Math.max(0, s.fuel - Ship.fuelBurn);
+  } else {
+    Ship.speed = THREE.MathUtils.damp(Ship.speed, 40, 2, dt);
+    shipGroup.position.addScaledVector(shipForward(new THREE.Vector3()), Ship.speed * dt);
+  }
+  void effectiveDt;
+  updateChaseCamera(Game.camera, dt);
+
+  // Shield regen after a quiet spell.
+  if (Game.clock - s.lastDamageAt > COMBAT_TUNING.shieldRegenDelay && s.shield < s.shieldMax) {
+    s.shield = Math.min(s.shieldMax, s.shield + COMBAT_TUNING.shieldRegenRate * dt);
+  }
+
+  // Wreck greeting, once.
+  if (Game.stage === 'to-wreck' && !Game.wreckGreeted && shipGroup.position.distanceTo(v3(ANCHORS.wreck.position)) < 620) {
+    Game.wreckGreeted = true;
+    Dialogue.play(SCRIPTS.wreckArrival);
+    refreshObjectiveAndBeacon();
+  }
+
+  // Docking / landing / gate interactions (hold F).
+  let interactTarget = null;
+  const pos = shipGroup.position;
+  const distHQ = pos.distanceTo(v3(ANCHORS.headquarters.position));
+  const distOut = pos.distanceTo(v3(ANCHORS.outpost.position));
+  const distVesper = pos.distanceTo(v3(ANCHORS.vesper.position));
+  const distGate = pos.distanceTo(v3(ANCHORS.gate.position));
+  if (Game.stage === 'to-anchorage' && distOut < ANCHORS.outpost.radius + INTERACT.dockRangePad) interactTarget = 'dock-outpost';
+  else if (distHQ < ANCHORS.headquarters.radius + INTERACT.dockRangePad && Game.stage !== 'to-buoy') interactTarget = 'dock-hq';
+  if (Game.stage === 'to-vesper' && distVesper < ANCHORS.vesper.radius + INTERACT.landBandPad && Ship.speed < INTERACT.landMaxSpeed) interactTarget = 'land-vesper';
+  if ((Game.stage === 'to-gate' || Game.stage === 'gate-final') && distGate < 560) interactTarget = 'gate';
+  if (interactTarget) {
+    const res = updateInteract(dt, true);
+    if (res.fired) {
+      if (interactTarget === 'dock-outpost') {
+        Sfx.dock();
+        Dialogue.play(SCRIPTS.anchorageArrival, () => { gainFragment('frag-lamp'); openTrade('Meridian Anchorage'); });
+        if (Game.stage === 'to-anchorage') { /* stage advances on undock */ }
+      } else if (interactTarget === 'dock-hq') {
+        Sfx.dock();
+        openTrade('Helios Citadel');
+      } else if (interactTarget === 'land-vesper') {
+        landOnVesper();
+      } else if (interactTarget === 'gate') {
+        if (Game.stage === 'to-gate') {
+          setStage('gate-final');
+          Dialogue.play(SCRIPTS.gateArrival, () => { gainFragment('frag-gate'); });
+        } else {
+          gateDecision();
+        }
+      }
+    }
+  } else {
+    updateInteract(dt, false);
+  }
+
+  // Context prompt.
+  let prompt = '';
+  const scanTarget = findScanTarget(pos, World, s);
+  if (scanning.scanning) prompt = 'Tuning… hold E, align the waveform with A/D';
+  else if (scanTarget) prompt = `Hold E — ${scanTarget.name}`;
+  else if (interactTarget === 'dock-outpost' || interactTarget === 'dock-hq') prompt = 'Hold F — dock';
+  else if (interactTarget === 'land-vesper') prompt = 'Hold F — land on Vesper';
+  else if (Game.stage === 'to-vesper' && distVesper < ANCHORS.vesper.radius + INTERACT.landBandPad && Ship.speed >= INTERACT.landMaxSpeed) prompt = `Too fast to land — brake (Space) below ${INTERACT.landMaxSpeed}`;
+  else if (interactTarget === 'gate') prompt = Game.stage === 'gate-final' ? 'Hold F — the Gate cradle' : 'Hold F — approach the Gate';
+  else if (Game.stage === 'ambush' && negotiationAvailable(s)) prompt = 'Press N — hail Redjaw';
+  setPrompt(prompt);
+
+  // Ambush trigger: after leaving Vesper's orbit with the crystals.
+  if (Game.stage === 'ambush-pending') {
+    Game.stage = 'ambush';
+    refreshObjectiveAndBeacon();
+  }
+  if (Game.stage === 'ambush' && !Game.ambushTriggered) {
+    Game.ambushTriggered = true;
+    const ambushPos = v3(ANCHORS.flagshipAmbush.position);
+    startAmbush(Game.scene, ambushPos, pos);
+    Dialogue.play(SCRIPTS.ambushOpen);
+    playLullaby('silent');
+  }
+  if (Game.stage === 'ambush' && Combat.flagship) {
+    updateCombat(dt, Game.scene, shipGroup, shipForward(new THREE.Vector3()), s, {
+      shipVelocity: Ship.velocity,
+      onPlayerDamage: (n) => onPlayerDamage(n),
+      onFighterDown: () => { s.fightersDown += 1; s.data += 5; logDiscovery('Redjaw fighter down (+5 data)', 'combat'); },
+      onFlagshipDestroyed: () => onFlagshipResolved('destroyed'),
+      onFlagshipDisabled: () => onFlagshipResolved('disabled'),
+      onJumpReady: () => onFlagshipResolved('escaped'),
+      onLockState: (txt) => setWeapons({ missiles: s.missiles, lockState: txt }),
+      onVolleyWarning: () => {},
+    });
+    World.ship.userData.shield.visible = s.shield > 0;
+  }
+
+  // Hail key.
+  if (Game.stage === 'ambush' && Combat.active && pollTap('KeyN')) hailRedjaw();
+
+  // Tow rescue: out of fuel and drifting.
+  Game.towCooldown = Math.max(0, Game.towCooldown - dt);
+  if (s.fuel <= 0 && Ship.speed < 34 && Game.towCooldown <= 0 && !Dialogue.isPlaying()) {
+    Game.towCooldown = 25;
+    s.fuel = 35;
+    s.data = Math.max(0, s.data - 10);
+    toast('Union tow recovered the Kestrel: +35 fuel, −10 data salvage fee.', 4);
+    logDiscovery('Tow rescue: +35 fuel, −10 data.', 'danger');
+  }
+
+  // HUD numbers.
+  updateShipStats(s);
+  setWeapons({ missiles: s.missiles, lockState: undefined });
+  setCoords(pos.x, pos.y, pos.z);
+  setSpeedPod({ speed: Ship.speed, clockSeconds: Game.clock, surveyDone: s.surveys, surveyTotal: 18 });
+  setHeading(`HDG ${headingText()} · ${RenderState.backend.toUpperCase()}`);
+  drawRadarHud();
+}
+
+function headingText() {
+  const deg = ((THREE.MathUtils.radToDeg(Ship.yaw) % 360) + 360) % 360;
+  return `${String(Math.round(deg)).padStart(3, '0')}°`;
+}
+
+function drawRadarHud() {
+  if (Game.mode === 'surface') {
+    // Field radar: cores, shards and the lander around the astronaut.
+    const parts = World.surfaceParts;
+    const blips = [];
+    const add = (x, z, color, big) => blips.push({ pos: { x, z }, color, big });
+    for (const c of parts.cores) add(c.group.position.x, c.group.position.z, c.collected ? '#3d5a78' : '#b78cff', true);
+    for (const sh of parts.shards) if (!sh.collected) add(sh.group.position.x, sh.group.position.z, '#37c8ff', false);
+    add(parts.lander.position.x, parts.lander.position.z, '#ffd98a', true);
+    drawRadar({ x: Surface.pos.x, z: Surface.pos.z }, Surface.facing, blips, 170);
+    return;
+  }
+  const blips = [];
+  const add = (pos, color, big) => blips.push({ pos, color, big });
+  add(v3(ANCHORS.headquarters.position), '#ffd98a', true);
+  add(v3(ANCHORS.outpost.position), '#ffd98a', true);
+  add(v3(ANCHORS.vesper.position), '#b78cff', true);
+  add(v3(ANCHORS.wreck.position), '#8fa8c8', false);
+  add(v3(ANCHORS.gate.position), '#37c8ff', true);
+  for (const p of World.planets) add(p.group.position, p.surveyedDeep ? '#3d5a78' : '#37c8ff', false);
+  if (Combat.flagship) add(Combat.flagship.position, '#ff4d4d', true);
+  drawRadar(World.ship.position, Ship.yaw, blips);
+}
+
+function landOnVesper() {
+  Game.mode = 'surface';
+  setStage('surface');
+  World.space.visible = false;
+  World.surface.visible = true;
+  World.sun.position.set(1200, 2400, 600);
+  enterSurface(World.surface, World.surfaceParts);
+  Dialogue.play(SCRIPTS.vesperLanding);
+  playLullaby('crystal');
+  refreshObjectiveAndBeacon();
+}
+
+function leaveSurface() {
+  exitSurface();
+  World.surface.visible = false;
+  World.space.visible = true;
+  Game.mode = 'space';
+  // Put the Kestrel back in Vesper orbit, pointed home.
+  World.ship.position.copy(v3(ANCHORS.vesper.position)).add(new THREE.Vector3(-320, 90, -260));
+  Ship.yaw = 2.4;
+  Ship.speed = 90;
+  if (Game.state.crystals >= 3 && Game.stage === 'surface') {
+    setStage('ambush-pending');
+    setTimeout(() => { if (Game.stage === 'ambush-pending') setStage('ambush'); }, 4000);
+    maybeShowRefit(3);
+  } else {
+    setStage('to-vesper');
+  }
+  refreshObjectiveAndBeacon();
+}
+
+function updateSurfaceMode(dt) {
+  const s = Game.state;
+  updateSurface(dt, Game.camera, World.surfaceParts, s, {
+    onNearCore: () => setPrompt('Hold E — collect the resonant crystal'),
+    onCrystalCollected: (n) => {
+      s.crystals = n;
+      showDiscoveryCard(`Core Crystal ${n}/3`, n < 3 ? 'The field sings the next note. Follow the gold beacon.' : 'All three cores sing together. The field is about to exhale — run.', 4);
+      logDiscovery(`Core crystal ${n}/3 collected`, 'survey');
+      if (n === 2) {
+        Dialogue.play(SCRIPTS.echoChoice);
+      }
+      refreshObjectiveAndBeacon();
+    },
+    onShardCollected: (shard) => {
+      const idx = World.surfaceParts.shards.indexOf(shard);
+      gainFragment(['frag-field-1', 'frag-field-2', 'frag-field-3'][idx] || 'frag-field-1');
+    },
+    onStormStart: () => {
+      Dialogue.play(SCRIPTS.stormEscape);
+      refreshObjectiveAndBeacon();
+    },
+    onStormTick: (left) => setPrompt(`CRYSTAL STORM — reach the lander! ${Math.ceil(left)}s`),
+    onStormCaught: () => { /* storm deposits you at the lander */ Surface.pos.set(0, World.surfaceParts.heightAt(0, 16), 16); },
+    onNearLander: (progress) => setPrompt(Surface.coresCollected >= 3 ? 'Hold F — lift off' : 'Hold F — return to orbit (landing incomplete)'),
+    onReturnToOrbit: () => leaveSurface(),
+  });
+  updateShipStats(s);
+  setSpeedPod({ speed: 0, clockSeconds: Game.clock, surveyDone: s.surveys, surveyTotal: 18 });
+  setCoords(Math.round(Surface.pos.x), Math.round(Surface.pos.y), Math.round(Surface.pos.z));
+  drawRadarHud();
+  // Beacon in surface mode uses the astronaut's world position.
+  const astroWorld = Surface.pos.clone().add(new THREE.Vector3(0, SURFACE_OFFSET_Y, 0));
+  updateBeacon(dt, Game.camera, astroWorld);
+}
+
+// ---------------------------------------------------------------------------
+// Loop
+// ---------------------------------------------------------------------------
+let lastTime = performance.now();
+function loop(now) {
+  requestAnimationFrame(loop);
+  const dt = Math.min(0.05, (now - lastTime) / 1000 || 0.016);
+  lastTime = now;
+  if (Game.mode === 'space' || Game.mode === 'ended') {
+    Game.clock += dt;
+    animateWorld(dt, now / 1000);
+    updateSpace(dt);
+    updateBeacon(dt, Game.camera, World.ship.position);
+  } else if (Game.mode === 'surface') {
+    Game.clock += dt;
+    updateSurfaceMode(dt);
+  } else if (Game.mode === 'docked' || Game.mode === 'refit') {
+    animateWorld(dt, now / 1000);
+    updateChaseCamera(Game.camera, dt);
+    updateBeacon(dt, Game.camera, World.ship.position);
+  } else if (Game.mode === 'title') {
+    animateWorld(dt, now / 1000);
+    // Slow cinematic orbit of the Citadel on the title screen.
+    const t = now / 1000 * 0.05;
+    const c = v3(ANCHORS.headquarters.position);
+    Game.camera.position.set(c.x + Math.cos(t) * 620, c.y + 150, c.z + Math.sin(t) * 620);
+    Game.camera.lookAt(c);
+    hideNavMarker();
+  }
+  // Global keys: choice digits, codex, mute.
+  if (Dialogue.isPlaying()) {
+    if (pollTap('Digit1')) Dialogue.chooseIndex(0);
+    if (pollTap('Digit2')) Dialogue.chooseIndex(1);
+    if (pollTap('Digit3')) Dialogue.chooseIndex(2);
+  }
+  if (pollTap('KeyM')) { Game.state.flags.muted = !Game.state.flags.muted; setMuted(Game.state.flags.muted); toast(Game.state.flags.muted ? 'Sound off' : 'Sound on', 1.5); }
+  if (pollTap('Tab')) toggleCodex();
+  try {
+    renderFrame(Game.scene, Game.camera);
+  } catch (err) {
+    console.warn('render error', err);
+    noteRenderError();
+  }
+}
+
+function toggleCodex() {
+  const panel = document.getElementById('codex-panel');
+  const open = panel.classList.toggle('visible');
+  if (open) {
+    const s = Game.state;
+    document.getElementById('codex-list').innerHTML = FRAGMENTS.map((f) => {
+      const have = s.fragments.has(f.id);
+      return `<div class="codex-entry ${have ? '' : 'locked'}"><b>${have ? f.title : '— not yet recovered —'}</b><span>${have ? f.text : `${f.place}`}</span></div>`;
+    }).join('');
+  }
+}
+
+// Dev hooks for the screenshot and playtest tooling (and curious players).
+function exposeHooks() {
+  window.__starward = {
+    Game, World, Ship, Dialogue, Surface, Combat, Scan,
+    state: () => ({
+      mode: Game.mode, stage: Game.stage, act: Game.act, clock: Game.clock,
+      hull: Game.state.hull, shield: Game.state.shield, fuel: Game.state.fuel,
+      data: Game.state.data, artifacts: Game.state.artifacts, alloy: Game.state.alloy,
+      crystals: Game.state.crystals, missiles: Game.state.missiles,
+      fragments: [...Game.state.fragments], blackboxes: Game.state.blackboxes,
+      surveys: Game.state.surveys, flags: { ...Game.state.flags },
+      mods: [...Game.state.mods], flagshipOutcome: Game.state.flagshipOutcome,
+      ending: Game.state.ending, shipPos: World.ship.position.toArray(),
+      shipSpeed: Ship.speed, dialoguePlaying: Dialogue.isPlaying(),
+      combatActive: Combat.active, combatResolved: Combat.resolved,
+      surface: { active: Surface.active, pos: Surface.pos.toArray(), cores: Surface.coresCollected, storm: Surface.storm.active },
+      backend: RenderState.backend,
+    }),
+    start: () => startGame(),
+    teleport: (x, y, z) => { World.ship.position.set(x, y, z); },
+    setStage: (st) => setStage(st),
+    gainFragment: (id) => gainFragment(id),
+    score: () => computeScore(),
+  };
+}
+
+wireTradeButtons();
+boot();

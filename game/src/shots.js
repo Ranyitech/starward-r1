@@ -1,106 +1,146 @@
-// The four poster shots (?shot=1..4). Each stages one act's signature frame
-// with the v2 detailing in close-up, runs a few seconds of scripted motion,
-// then freezes and raises window.__starward.shotReady for the capture tool.
-//   S1 Approach — the Kestrel slides past the anchor station's docking arm
-//   S2 Crystal fields — the astronaut reaches for a resonance crystal
-//   S3 Ambush — the Redjaw's breach faces the camera, captain on comms
-//   S4 The gate wakes — gate nodes ignite segment by segment, the Kestrel watching
+// shots.js: deterministic staged scenes for the four dossier screenshots,
+// selected with ?shot=approach|crystal|ambush|delivered. Each setup places
+// the ship, camera subjects and HUD state exactly where the design's shot
+// list wants them, then hands control back to the normal game loop (which
+// keeps the HUD, beacon and animations alive every frame, as screenshots
+// must show the real game). The Playwright tooling in rebuild-tools drives
+// this; nothing here runs in a normal play session.
 
 import * as THREE from 'three';
-import { WORLD } from './config.js';
+import { ANCHORS } from './config.js';
+import { Ship } from './ship.js';
+import { setObjective, showDiscoveryCard, logDiscovery, setBossBar, setWeapons, Dialogue } from './hud.js';
+import { SCRIPTS } from './story.js';
+import { setBeaconTarget } from './beacon.js';
+import { startAmbush, Combat } from './combat.js';
+import { enterSurface, Surface, SURFACE_OFFSET_Y } from './surface.js';
 
-const V3 = (a) => new THREE.Vector3().fromArray(a);
+const v3 = (arr) => new THREE.Vector3(arr[0], arr[1], arr[2]);
 
-export function setupShot(n, G) {
-  const { ship, shipGroup, refs } = G;
-  G.shotMode = true;
-  if (n === 1) {
-    G.applyAct(0);
-    const base = V3(WORLD.outpost.pos);
-    ship.pos.copy(base).add(new THREE.Vector3(36, 12, 22));
-    shipGroup.position.copy(ship.pos);
-    shipGroup.lookAt(base.clone().add(new THREE.Vector3(10, 4, 0)));
-    ship.quat.copy(shipGroup.quaternion);
-    G.setCamera(
-      ship.pos.clone().add(new THREE.Vector3(-19, 6.5, 20)),
-      ship.pos.clone().lerp(base, 0.22),
-    );
-    G.animateShot = (t) => {
-      shipGroup.position.x = ship.pos.x + Math.sin(t * 0.24) * 2.2;
-      shipGroup.position.y = ship.pos.y + Math.sin(t * 0.4) * 0.7;
-    };
-    G.readyAt = 1.6;
-  }
-  if (n === 2) {
-    G.applyAct(2);
-    G.hud.setObjective('Act III · The Breathing Crystal Fields', 'Gather resonance crystals', 'The crystals are the gate\u2019s nerves \u2014 gently, like touching someone asleep');
-    G.enterSurface(true);
-    const S = G.surface.state;
-    const c = G.surface.clusters[0];
-    // two clusters already gathered; the third waits at arm's length
-    G.surface.clusters[3].taken = true; G.surface.clusters[3].group.visible = false;
-    G.surface.clusters[4].taken = true; G.surface.clusters[4].group.visible = false;
-    S.crystals = 2;
-    S.pos.set(c.x - 3.4, G.surface.groundHeight(c.x - 3.4, c.z + 1.6), c.z + 1.6);
-    S.yaw = Math.atan2(c.x - S.pos.x, c.z - S.pos.z);
-    G.surface.astro.position.copy(S.pos);
-    G.surface.astro.rotation.y = S.yaw;
-    G.surface.astro.userData.armR.rotation.x = -2.2; // reaching out
-    G.surface.astro.userData.armL.rotation.x = 0.4;
-    G.setCamera(
-      new THREE.Vector3(S.pos.x - 4.6, S.pos.y + 2.4, S.pos.z + 5.4),
-      new THREE.Vector3(c.x, S.pos.y + 2.6, c.z),
-    );
-    G.hud.card('Discovery', 'Resonance Crystal', 'The crystal lights beneath her fingertips \u2014 a seventeen-year-old recording wakes.', 99);
-    G.hud.showLine('candle', 'It is Elias Hale\u2019s voice. He is humming the lullaby, and halfway through he says: \u201cClara, it\u2019s your turn.\u201d');
-    G.readyAt = 1.4;
-  }
-  if (n === 3) {
-    G.applyAct(3);
-    G.hud.setObjective('Act IV · The Truth of the Redjaw', 'Face the Redjaw fleet', 'Destroy her, cripple her \u2014 or talk');
-    const ail = V3(WORLD.ailriss.pos);
-    ship.pos.copy(ail).add(new THREE.Vector3(760, 300, 860));
-    shipGroup.position.copy(ship.pos);
-    const flag = G.combat.spawnAmbush(ship.pos.clone(), new THREE.Vector3(0.4, 0, -1).normalize());
-    flag.group.position.copy(ship.pos).add(new THREE.Vector3(42, 6, -172));
-    flag.group.lookAt(ship.pos);
-    flag.hp = flag.maxHp * 0.55;
-    // turn the breach flank toward the camera
-    flag.group.rotateY(0.85);
-    shipGroup.lookAt(flag.group.position);
-    ship.quat.copy(shipGroup.quaternion);
-    G.setCamera(
-      ship.pos.clone().add(new THREE.Vector3(-24, 9, 23)),
-      ship.pos.clone().lerp(flag.group.position, 0.55),
-    );
-    G.hud.showLine('chixiao', 'Little girl. Didn\u2019t your father teach you \u2014 this stretch of space answers to the name Redjaw.');
-    G.animateShot = (t) => {
-      flag.group.userData.breachGlow.material.opacity = 0.4 + 0.25 * Math.sin(t * 2.6);
-    };
-    G.readyAt = 1.8;
-  }
-  if (n === 4) {
-    G.applyAct(4);
-    G.hud.setObjective('Act V · Bring the Light Home', 'Light the gate', 'Sing the seventeen-year story to its final line');
-    const gatePos = V3(WORLD.gate.pos);
-    ship.pos.copy(gatePos).add(new THREE.Vector3(-190, 46, 250));
-    shipGroup.position.copy(ship.pos);
-    shipGroup.lookAt(gatePos);
-    ship.quat.copy(shipGroup.quaternion);
-    G.setCamera(
-      ship.pos.clone().add(new THREE.Vector3(-60, 20, 66)),
-      gatePos.clone(),
-    );
-    const nodes = refs.gate.userData.nodes;
-    const glows = refs.gate.userData.nodeGlows || [];
-    const heart = refs.gate.userData.heart;
-    G.animateShot = (t) => {
-      const lit = Math.min(nodes.length, Math.floor(t * 1.6));
-      nodes.forEach((nd, i) => { nd.material.emissiveIntensity = i < lit ? 3.4 : 0.25; });
-      glows.forEach((gl, i) => { gl.material.opacity = i < lit ? 0.8 : 0; });
-      heart.material.opacity = Math.min(0.55, t * 0.1);
-      refs.gate.userData.inner.rotation.z = t * 0.05;
-    };
-    G.readyAt = 5.6;
+function stageShip(Game, World, pos, yaw) {
+  World.ship.position.copy(pos);
+  Ship.yaw = yaw;
+  Ship.pitch = 0;
+  Ship.speed = 120;
+  Game.camera.position.copy(pos).add(new THREE.Vector3(Math.sin(yaw) * -21, 6.5, Math.cos(yaw) * -21));
+  Game.camera.lookAt(pos.clone().add(new THREE.Vector3(Math.sin(yaw) * 30, 0, Math.cos(yaw) * 30)));
+}
+
+export function setupShot(name, Game, World) {
+  const s = Game.state;
+  document.getElementById('title-screen').classList.remove('visible');
+  if (name === 'approach') {
+    // S1: the Kestrel sweeping in on Meridian Anchorage's docking arm, the
+    // ring and its lit windows filling the frame, beacon on the station.
+    Game.stage = 'to-anchorage'; Game.act = 0;
+    const out = v3(ANCHORS.outpost.position);
+    const pos = out.clone().add(new THREE.Vector3(-330, 55, 300));
+    const yaw = Math.atan2(out.x - pos.x, out.z - pos.z);
+    stageShip(Game, World, pos, yaw);
+    s.data = 34; s.fuel = 82;
+    setObjective('Act I — The Signal That Should Not Exist', 'Resupply at Meridian Anchorage. Director Shaw is waiting for your report.');
+    setBeaconTarget({ name: 'Meridian Anchorage', position: out, action: 'Hold F inside the dock ring to dock', scale: 150 });
+    logDiscovery('Distress signal logged — Farwatch carrier wave.', 'story');
+    logDiscovery('Signal buoy tuned: fragment recovered.', 'fragment');
+    logDiscovery('Meridian Anchorage — berth two cleared for the Kestrel.', 'info');
+    // Mara's hail on screen: a named voice sells the station better than
+    // any wide shot, and the dialogue box stacks clear of the route line.
+    Dialogue.play(SCRIPTS.anchorageArrival);
+  } else if (name === 'crystal') {
+    // S2: on foot in the crystal fields, two cores already singing in the
+    // satchel, the third lit ahead — astronaut mid-stride toward it, the
+    // discovery card for the second core still on screen.
+    Game.mode = 'surface';
+    Game.stage = 'surface'; Game.act = 2;
+    World.space.visible = false;
+    World.surface.visible = true;
+    World.sun.position.set(1200, 2400, 600);
+    World.sun.color.setHex(0xffc37a);
+    const parts = World.surfaceParts;
+    enterSurface(World.surface, parts);
+    parts.cores[0].collected = true;
+    parts.cores[1].collected = true;
+    Surface.coresCollected = 2;
+    Surface.resonanceIndex = 2;
+    s.crystals = 2;
+    const corePos = parts.cores[2].group.position;
+    // The beacon pillar is a fixed ~26-unit column of additive light:
+    // any head-on framing of the lit cluster is pure glare, and the
+    // surface camera always looks north. So stand beside the cluster
+    // just collected (second core, still standing, no pillar on it) as
+    // the foreground hero, with the lit third cluster's pillar rising
+    // in the left mid-distance — exactly what the route line describes.
+    const prevPos = parts.cores[1].group.position;
+    // Far enough south that both the collected cluster (right) and the
+    // lit cluster's pillar (left) sit ~20 degrees off-axis — inside the
+    // surface camera's ~37-degree half-FOV instead of clipped at its
+    // corners. The astronaut crosses the field between them.
+    Surface.pos.set(prevPos.x - 24, parts.heightAt(prevPos.x - 24, prevPos.z + 30), prevPos.z + 30);
+    Surface.facing = Math.atan2(prevPos.x - Surface.pos.x, prevPos.z - Surface.pos.z);
+    setObjective('Act III — The Breathing Crystal Fields', 'Collect the core crystals in the order they sing (2/3).');
+    setBeaconTarget({ name: 'Resonant Crystal', position: corePos.clone().add(new THREE.Vector3(0, SURFACE_OFFSET_Y, 0)), action: 'Walk to the crystal — hold E to collect', scale: 11, diamondHeight: 12, ringLift: 1 });
+    showDiscoveryCard('Core Crystal 2/3', 'The field sings the next note. Follow the gold beacon.', 60);
+    logDiscovery('Core crystal 1/3 collected', 'survey');
+    logDiscovery('Core crystal 2/3 collected', 'survey');
+    logDiscovery('Her father\'s echo rides aboard the Kestrel.', 'story');
+  } else if (name === 'ambush') {
+    // S3: chase view straight at the Redjaw flagship at fighting distance,
+    // his hull at 87%, a volley already in the air, missile lock climbing.
+    Game.stage = 'ambush'; Game.act = 3;
+    Game.ambushTriggered = true; // the ambush is already staged; do not re-trigger it
+    World.sun.color.setHex(0xff9a7a);
+    const ambushPos = v3(ANCHORS.flagshipAmbush.position);
+    // Sit low and back: looking slightly up at the flagship puts its
+    // hull, turrets and engines against open space, clear of the
+    // beacon pillar's glare at its base.
+    const pos = ambushPos.clone().add(new THREE.Vector3(-185, -40, -390));
+    const yaw = Math.atan2(ambushPos.x - pos.x, ambushPos.z - pos.z);
+    stageShip(Game, World, pos, yaw);
+    startAmbush(Game.scene, ambushPos, pos);
+    Combat.boss.hull = 87;
+    Combat.boss.core = Combat.boss.maxCore * 0.87;
+    // Volley already in its warning phase: it fires ~0.9 game-seconds in,
+    // so the capture catches the bolts mid-flight.
+    Combat.volleyTimer = 999;
+    Combat.volleyWarning = 0.9;
+    Combat.lockProgress = 0.7;
+    Combat.lockTarget = 'core';
+    // The shield bubble reads as a giant blue disc in chase view and the
+    // game loop re-raises it every frame — detach the mesh outright for
+    // the portrait so the flagship's hull, turrets and engines stay
+    // fully readable.
+    if (World.ship.userData.shield) World.ship.userData.shield.removeFromParent();
+    s.shield = 34; s.hull = 88; s.missiles = 5; s.crystals = 3;
+    setWeapons({ missiles: 5, lockState: 'LOCK 64%' });
+    setBossBar(true, { hull: 0.87, core: 0.87, engines: 1, comms: 1 });
+    setObjective('Act IV — Redjaw\'s Truth', 'Destroy his core, disable engines and comms, or hail him with the truth.');
+    setBeaconTarget({ name: 'Redjaw Flagship', position: () => Combat.flagship.position, action: 'J cannon · K missile after lock · N to hail', scale: 90 });
+    logDiscovery('Ambush — Redjaw flagship and three fighters.', 'danger');
+    logDiscovery('Beacon: "His turrets are warm. Choose like you mean it."', 'story');
+    // The ambush's opening line on screen — Redjaw's voice over the
+    // flagship, the volley and the boss bar is the fullest frame in the game.
+    Dialogue.play(SCRIPTS.ambushOpen);
+  } else if (name === 'delivered') {
+    // S4: the finale — the Kestrel before the waking Farwatch Gate, node
+    // lights lit segment by segment, and the S-rank debrief on screen.
+    Game.stage = 'ended'; Game.act = 4;
+    World.sun.color.setHex(0xfff2cf);
+    const gatePos = v3(ANCHORS.gate.position);
+    const pos = gatePos.clone().add(new THREE.Vector3(-430, 55, -470));
+    const yaw = Math.atan2(gatePos.x - pos.x, gatePos.z - pos.z);
+    stageShip(Game, World, pos, yaw);
+    setBeaconTarget({ name: 'Farwatch Gate', position: gatePos, action: 'The Gate is answered — the lanes are yours', scale: 380 });
+    World.gate.userData.nodeLights.forEach((n) => { n.material.emissiveIntensity = 3.2; });
+    for (const id of ['frag-signal', 'frag-lamp', 'frag-blackbox-1', 'frag-blackbox-2', 'frag-blackbox-3', 'frag-pod', 'frag-frostring', 'frag-scarmark', 'frag-magcore', 'frag-mistmarsh', 'frag-hush', 'frag-field-1', 'frag-field-2', 'frag-field-3', 'frag-flagship', 'frag-gate', 'frag-beacon']) s.fragments.add(id);
+    s.data = 96; s.artifacts = 2; s.crystals = 3; s.surveys = 14; s.flagshipOutcome = 'destroyed'; s.ending = 'open';
+    setObjective('Act V — Bring the Light Home', 'The Gate is answered. The lanes are yours, Navigator.');
+    const panel = document.getElementById('end-screen');
+    document.getElementById('end-title').textContent = 'Ending — First Light';
+    document.getElementById('end-stats').innerHTML =
+      'Rank <b>S</b> · Score <b>443</b><br>Fragments 17/17 · Surveys 14 · Crystals 3/3<br>Redjaw: destroyed · Time 21:47 · Hull 88%';
+    panel.classList.add('visible');
+    logDiscovery('Ending reached: First Light.', 'story');
+    logDiscovery('All 17 fragments recovered.', 'fragment');
+    logDiscovery('Beacon: "We kept the light. Now we share it."', 'story');
   }
 }

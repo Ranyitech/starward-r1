@@ -1,128 +1,141 @@
-// Renderer: Three.js r186 WebGPURenderer with a node-based post chain.
-// WebGPU where the browser offers it, the built-in WebGL2 backend everywhere
-// else — one scene graph, one set of TSL materials, both backends. The post
-// chain is a single scene pass plus a selective-feel bloom node; ACES tone
-// mapping and sRGB output are the renderer's own output transform, so the
-// WebGL2 fallback shows the same grade as the WebGPU path.
+// render.js: the rendering pipeline. A WebGPURenderer with an automatic
+// WebGL2 fallback (forceWebGL), a procedural nebula environment for image-
+// based lighting, ACES tone mapping, and a RenderPipeline post chain with
+// bloom. If the WebGPU device dies under a software rasteriser, the safety
+// belt in main.js calls rebuildWithWebGL() and the whole world is rebuilt
+// against a fresh WebGL2 renderer on a fresh canvas.
 
 import * as THREE from 'three';
 import { RenderPipeline } from 'three/webgpu';
 import { pass } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+import { nebulaTexture, glowTexture } from './textures.js';
+import { PALETTE } from './config.js';
 
-export async function createRenderer(canvas, forceWebGLArg = false) {
-  const params = new URLSearchParams(location.search);
-  const forceWebGL = forceWebGLArg || params.get('gl') === 'webgl';
-  const antialias = params.get('aa') !== '0';
-  const renderer = new THREE.WebGPURenderer({ canvas, antialias, forceWebGL });
+export const RenderState = {
+  renderer: null,
+  pipeline: null,
+  backend: 'webgpu',
+  fatalErrors: 0,
+  usingPost: true,
+};
+
+// Build the PMREM environment from a tiny scene of nebula sprites, so hulls
+// and stations pick up blue/violet reflections (the single biggest cure for
+// the "plastic model" look).
+function buildEnvironment(renderer) {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x050d1f);
+  const cols = ['#1c4d8f', '#7a4fd0', '#0e5f7d', '#8f4d1c'];
+  for (let i = 0; i < 10; i++) {
+    const mat = new THREE.SpriteMaterial({ map: nebulaTexture(cols[i % 4], cols[(i + 1) % 4], 53 + i * 7), transparent: true, opacity: 0.85, depthWrite: false });
+    const s = new THREE.Sprite(mat);
+    const a = (i / 10) * Math.PI * 2;
+    s.position.set(Math.cos(a) * 40, (i % 3 - 1) * 14, Math.sin(a) * 40);
+    s.scale.setScalar(55 + (i % 4) * 12);
+    scene.add(s);
+  }
+  const key = new THREE.Mesh(new THREE.SphereGeometry(3, 12, 8), new THREE.MeshBasicMaterial({ color: 0xfff2d8 }));
+  key.position.set(25, 18, 12);
+  scene.add(key);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envRT = pmrem.fromScene(scene, 0.06);
+  pmrem.dispose();
+  return envRT.texture;
+}
+
+export async function createRenderer(canvas, { forceWebGL = false } = {}) {
+  const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, forceWebGL, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+  renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.1;
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
-  renderer.setSize(innerWidth, innerHeight);
+  renderer.toneMappingExposure = 1.12;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   await renderer.init();
+  RenderState.renderer = renderer;
+  RenderState.backend = forceWebGL ? 'webgl2' : (renderer.backend && renderer.backend.isWebGPUBackend ? 'webgpu' : 'webgl2');
+  return renderer;
+}
 
-  const isGPU = !!(renderer.backend && renderer.backend.isWebGPUBackend);
-  const api = {
-    renderer,
-    backendName: isGPU ? 'WebGPU' : 'WebGL2',
-    deviceLost: false,
-    post: null,
-    bloomNode: null,
-    scenePass: null,
-    bind(scene, camera) {
-      this.post = new RenderPipeline(renderer);
-      this.scenePass = pass(scene, camera);
-      const color = this.scenePass.getTextureNode();
-      this.bloomNode = bloom(color, 0.75, 0.45, 0.82);
-      this.post.outputNode = color.add(this.bloomNode);
-    },
-    setExposure(v) { renderer.toneMappingExposure = v; },
-    setBloom(v) { if (this.bloomNode) this.bloomNode.strength.value = v; },
-    render() {
-      if (this.post) this.post.render();
-    },
-    resize() {
-      renderer.setSize(innerWidth, innerHeight);
-    },
-  };
-  addEventListener('resize', () => api.resize());
-  // Seatbelt: some environments hand out a WebGPU device that dies on first
-  // use (software Vulkan stacks are the usual case). Remember the loss so the
-  // boot sequence can rebuild the whole pipeline on the WebGL2 backend while
-  // the title screen is still up.
-  if (isGPU && renderer.backend.device && renderer.backend.device.lost) {
-    renderer.backend.device.lost.then(() => { api.deviceLost = true; });
+export function attachEnvironment(scene, renderer) {
+  scene.environment = buildEnvironment(renderer);
+  scene.environmentIntensity = 0.55;
+}
+
+// Post chain: scene pass + additive bloom (strength .85 / radius .4 /
+// threshold .85 as a starting tune). Output node also carries a gentle
+// vignette feel through the bloom falloff; if the pipeline fails to build on
+// an exotic backend, rendering falls back to direct renderer output.
+export function buildPipeline(renderer, scene, camera) {
+  try {
+    const pipeline = new RenderPipeline(renderer);
+    const scenePass = pass(scene, camera);
+    const sceneColor = scenePass.getTextureNode();
+    const bloomNode = bloom(sceneColor, 0.85, 0.4, 0.85);
+    pipeline.outputNode = sceneColor.add(bloomNode);
+    RenderState.pipeline = pipeline;
+    RenderState.usingPost = true;
+    return pipeline;
+  } catch (err) {
+    console.warn('post pipeline unavailable, rendering direct', err);
+    RenderState.pipeline = null;
+    RenderState.usingPost = false;
+    return null;
   }
-  return api;
 }
 
-// Collect fatal GPU errors during a short boot window. Returns a promise of
-// true when a device-level failure was seen (Dawn's popErrorScope rejection
-// is the signature of a dropped software device).
-export function watchBootErrors(ms = 1400) {
-  return new Promise((resolve) => {
-    let fatal = false;
-    const onRej = (e) => {
-      const msg = String((e.reason && e.reason.message) || e.reason || '');
-      if (msg.includes('popErrorScope') || msg.includes('device lost') || msg.includes('DeviceLost')) fatal = true;
-    };
-    const onErr = (e) => {
-      const msg = String(e.message || '');
-      if (msg.includes('popErrorScope')) fatal = true;
-    };
-    addEventListener('unhandledrejection', onRej);
-    addEventListener('error', onErr);
-    setTimeout(() => {
-      removeEventListener('unhandledrejection', onRej);
-      removeEventListener('error', onErr);
-      resolve(fatal);
-    }, ms);
-  });
+export function renderFrame(scene, camera) {
+  const renderer = RenderState.renderer;
+  if (!renderer) return;
+  if (RenderState.pipeline) RenderState.pipeline.render();
+  else renderer.render(scene, camera);
 }
 
-// Build a PMREM environment from a tiny procedural nebula room: a gradient
-// dome plus a few coloured glow panels. Metals finally have something to
-// reflect — this single texture is what kills the "plastic model" look.
-export function makeEnvironment(renderer, tint = 0x3a6ac8) {
-  const scene = new THREE.Scene();
-  const geo = new THREE.SphereGeometry(50, 32, 16);
-  const mat = new THREE.MeshBasicMaterial({ side: THREE.BackSide });
-  const canvas = document.createElement('canvas');
-  canvas.width = 512; canvas.height = 256;
-  const g = canvas.getContext('2d');
-  const grad = g.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, '#0a1e4a');
-  grad.addColorStop(0.5, '#123a7d');
-  grad.addColorStop(1, '#050b1e');
-  g.fillStyle = grad; g.fillRect(0, 0, 512, 256);
-  const blob = (x, y, r, c) => {
-    const rg = g.createRadialGradient(x, y, 0, x, y, r);
-    rg.addColorStop(0, c); rg.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = rg; g.fillRect(x - r, y - r, r * 2, r * 2);
-  };
-  blob(120, 90, 90, 'rgba(55,200,255,0.85)');
-  blob(390, 130, 110, 'rgba(183,140,255,0.7)');
-  blob(280, 60, 60, 'rgba(245,200,107,0.8)');
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  mat.map = tex;
-  scene.add(new THREE.Mesh(geo, mat));
-  const panel = (x, y, z, c, s) => {
-    const m = new THREE.Mesh(
-      new THREE.PlaneGeometry(s, s * 0.4),
-      new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide }),
-    );
-    m.position.set(x, y, z); m.lookAt(0, 0, 0);
-    scene.add(m);
-  };
-  panel(30, 18, 20, new THREE.Color(tint).multiplyScalar(6), 22);
-  panel(-34, -6, 14, new THREE.Color(0x37c8ff).multiplyScalar(4), 18);
-  panel(4, -30, -28, new THREE.Color(0xf5c86b).multiplyScalar(3), 16);
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envTex = pmrem.fromScene(scene, 0.06).texture;
-  pmrem.dispose();
-  return envTex;
+// The starfield skybox: a big inverted sphere painted with stars plus
+// layered nebula sprites at several depths for parallax.
+export function buildSkybox() {
+  const sky = new THREE.Group();
+  const starCount = 2600;
+  const positions = new Float32Array(starCount * 3);
+  const colors = new Float32Array(starCount * 3);
+  let s = 987654;
+  const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  const palette = [[1, 1, 1], [0.72, 0.85, 1], [1, 0.9, 0.75], [0.65, 0.95, 1]];
+  for (let i = 0; i < starCount; i++) {
+    const v = new THREE.Vector3(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1).normalize().multiplyScalar(15000);
+    positions.set([v.x, v.y, v.z], i * 3);
+    const c = palette[(rnd() * palette.length) | 0];
+    const b = 0.45 + rnd() * 0.55;
+    colors.set([c[0] * b, c[1] * b, c[2] * b], i * 3);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  const stars = new THREE.Points(geo, new THREE.PointsMaterial({ size: 15, sizeAttenuation: true, vertexColors: true, map: glowTexture(), transparent: true, opacity: 0.95, depthWrite: false, fog: false }));
+  sky.add(stars);
+  const nebCols = [['#16355e', '#3d2a6e'], ['#0e4d5f', '#274a7d'], ['#4d2a55', '#1c4d8f'], ['#5f3a16', '#274a7d']];
+  for (let i = 0; i < 14; i++) {
+    const [a, b] = nebCols[i % nebCols.length];
+    const mat = new THREE.SpriteMaterial({ map: nebulaTexture(a, b, 71 + i * 13), transparent: true, opacity: 0.34, depthWrite: false, fog: false });
+    const spr = new THREE.Sprite(mat);
+    const dir = new THREE.Vector3(rnd() * 2 - 1, (rnd() * 2 - 1) * 0.6, rnd() * 2 - 1).normalize();
+    spr.position.copy(dir.multiplyScalar(13500));
+    spr.scale.setScalar(5200 + rnd() * 4200);
+    sky.add(spr);
+  }
+  // Star dust close to the lanes: two Points clouds the ship flies through.
+  const dustGeo = new THREE.BufferGeometry();
+  const dustCount = 900;
+  const dustPos = new Float32Array(dustCount * 3);
+  for (let i = 0; i < dustCount; i++) {
+    dustPos.set([(rnd() - 0.5) * 13000, (rnd() - 0.5) * 2600, (rnd() - 0.5) * 13000], i * 3);
+  }
+  dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+  const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({ size: 3.2, color: 0x8fb8dd, transparent: true, opacity: 0.5, depthWrite: false, fog: false }));
+  sky.add(dust);
+  sky.userData = { stars, dust };
+  return sky;
 }
+
+export { THREE };

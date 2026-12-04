@@ -1,8 +1,8 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>STARWARD — Echoes of the Farwatch Gate</title>
 <link rel="stylesheet" href="style.css">
 <script type="importmap">
@@ -17,123 +17,144 @@
 </script>
 </head>
 <body>
-<canvas id="gl"></canvas>
+<div id="game-canvas-host"></div>
 
-<div id="hud" class="hidden">
-  <!-- left top: objective -->
+<div id="vignette-flash"></div>
+
+<div id="hud">
+  <!-- Top-left: current objective -->
   <section id="objective" class="panel">
-    <div class="obj-act" id="objAct">Act I · The Signal That Should Not Exist</div>
-    <div class="obj-title" id="objTitle">Leave Helios Citadel</div>
-    <div class="obj-sub" id="objSub">Follow the beacon to Meridian Anchorage</div>
-    <div class="obj-progress" id="objProgress"></div>
+    <div id="objective-act">STARWARD</div>
+    <div id="objective-text">A distress signal is waiting.</div>
+    <div id="heading-line">HDG 000°</div>
   </section>
 
-  <!-- left bottom: ship status -->
-  <section id="shipstat" class="panel">
-    <div class="ship-name">Skylark <span>SV-KESTREL</span></div>
-    <div class="bar-row"><label>Hull</label><div class="bar"><i id="barHull"></i></div><b id="numHull">100</b></div>
-    <div class="bar-row"><label>Shield</label><div class="bar shield"><i id="barShield"></i></div><b id="numShield">100</b></div>
-    <div class="bar-row"><label>Fuel</label><div class="bar fuel"><i id="barFuel"></i></div><b id="numFuel">100</b></div>
-    <div class="cargo">
-      <div class="cell"><span>Data</span><b id="cargoData">0</b></div>
-      <div class="cell"><span>Relics</span><b id="cargoArtifact">0</b></div>
-      <div class="cell"><span>Alloy</span><b id="cargoAlloy">0</b></div>
-      <div class="cell"><span>Crystals</span><b id="cargoCrystal">0</b></div>
+  <!-- Top-right: radar and coordinates -->
+  <section id="radar-wrap" class="panel">
+    <canvas id="radar" width="150" height="150"></canvas>
+    <div id="coords">0, 0, 0</div>
+  </section>
+
+  <!-- Top-centre: boss bar -->
+  <section id="bossbar">
+    <div class="boss-name">REDJAW — PIRATE FLAGSHIP</div>
+    <div class="boss-row"><span>HULL</span><div class="bar"><div id="boss-hull" class="bar-fill boss"></div></div></div>
+    <div class="boss-row"><span>CORE</span><div class="bar"><div id="boss-core" class="bar-fill boss"></div></div></div>
+    <div class="boss-row"><span>ENGINES</span><div class="bar"><div id="boss-engines" class="bar-fill boss"></div></div></div>
+    <div class="boss-row"><span>COMMS</span><div class="bar"><div id="boss-comms" class="bar-fill boss"></div></div></div>
+  </section>
+
+  <!-- Bottom-left: ship status and resources -->
+  <section id="shipstats" class="panel">
+    <div class="ship-name">SV-KESTREL · CLARA HALE</div>
+    <div class="stat-row"><span>HULL</span><div class="bar"><div id="bar-hull" class="bar-fill hull"></div></div></div>
+    <div class="stat-row"><span>SHIELD</span><div class="bar"><div id="bar-shield" class="bar-fill shield"></div></div></div>
+    <div class="stat-row"><span>FUEL</span><div class="bar"><div id="bar-fuel" class="bar-fill fuel"></div></div></div>
+    <div class="res-grid">
+      <div class="res"><label>DATA</label><b id="res-data">0</b></div>
+      <div class="res"><label>ARTIFACTS</label><b id="res-artifact">0</b></div>
+      <div class="res"><label>ALLOY</label><b id="res-alloy">0</b></div>
+      <div class="res"><label>CRYSTALS</label><b id="res-crystal">0/3</b></div>
+      <div class="res"><label>FRAGMENTS</label><b id="res-fragments">0/17</b></div>
     </div>
-    <div class="frag-row">Log fragments <b id="fragCount">0 / 17</b><span class="frag-hint">Tab opens the fragment journal</span></div>
   </section>
 
-  <!-- right top: radar + position -->
-  <section id="navbox" class="panel">
-    <canvas id="radar" width="148" height="148"></canvas>
-    <div class="coords" id="coords">X 0 · Y 0 · Z 0</div>
-    <div class="backend" id="backendBadge">Renderer —</div>
-  </section>
-
-  <!-- right bottom: weapons + speed pod -->
+  <!-- Bottom-right: weapons and the hexagonal speed pod -->
   <section id="weapons" class="panel">
-    <div class="wslot" id="wCannon"><span class="wkey">J</span><span class="wname">Cannon</span><b class="wstat" id="wCannonStat">Ready</b></div>
-    <div class="wslot" id="wMissile"><span class="wkey">K</span><span class="wname">Missiles</span><b class="wstat" id="wMissileStat">× 6</b></div>
-    <div class="lockline" id="lockLine">No lock</div>
-    <div class="pod">
-      <div class="pod-cell"><span>Speed</span><b id="podSpeed">0</b></div>
-      <div class="pod-cell"><span>Mission clock</span><b id="podClock">00:00</b></div>
-      <div class="pod-cell"><span>Survey</span><b id="podSurvey">0 / 10</b></div>
-    </div>
+    <div class="weapon"><span class="wkey">J</span> CANNON</div>
+    <div class="weapon"><span class="wkey">K</span> MISSILES <b id="weapon-missiles">6</b></div>
+    <div id="weapon-lock"></div>
+  </section>
+  <section id="speedpod">
+    <div class="pod-cell"><label>VEL</label><b id="speed-value">0</b></div>
+    <div class="pod-cell"><label>CLOCK</label><b id="clock-value">00:00</b></div>
+    <div class="pod-cell"><label>SURVEY</label><b id="survey-value">0/18</b></div>
   </section>
 
-  <!-- boss bar -->
-  <div id="bossbar" class="hidden">
-    <div class="boss-name" id="bossName">The Redjaw · Crane's Flagship</div>
-    <div class="boss-track"><i id="bossHp"></i></div>
-    <div class="boss-sub" id="bossSub">Core intact</div>
-  </div>
-
-  <!-- center: discovery card + hint -->
-  <div id="card" class="hidden"><div class="card-kind" id="cardKind">Discovery</div><div class="card-title" id="cardTitle"></div><div class="card-body" id="cardBody"></div></div>
-  <div id="hint"></div>
-  <div id="courseLine"></div>
-  <div id="navmarker" class="hidden"><div id="nmArrow"></div><div id="nmDiamond"></div><div id="nmText"></div></div>
-
-  <!-- right: discovery log -->
+  <!-- Right side: discovery log -->
   <aside id="log"></aside>
 
-  <!-- comm portrait + subtitle + choices -->
-  <div id="comm" class="hidden"><canvas id="commFace" width="96" height="96"></canvas><div class="comm-name" id="commName">Redjaw</div></div>
-  <div id="subtitle" class="hidden"><span class="spk" id="subSpeaker">Beacon</span><span class="stext" id="subText"></span></div>
-  <div id="choices" class="hidden"></div>
+  <!-- Centre: discovery card -->
+  <section id="discovery-card">
+    <div id="discovery-title">Discovery</div>
+    <div id="discovery-text"></div>
+  </section>
 
-  <!-- tuning scan widget -->
-  <div id="tuner" class="hidden">
-    <div class="tuner-title">Tuning scan — nudge the frequency with A / D and align the waveform</div>
-    <canvas id="tunerCanvas" width="520" height="86"></canvas>
-    <div class="tuner-row"><span>Alignment <b id="tunerAlign">0%</b></span><span>Decode <b id="tunerProg">0%</b></span></div>
-  </div>
+  <!-- Frequency-tuning scan panel -->
+  <section id="scan-panel">
+    <div class="scan-head">FREQUENCY TUNING</div>
+    <div class="scan-track"><div id="scan-wave"></div></div>
+    <div id="scan-status"></div>
+  </section>
 
-  <!-- journal overlay -->
-  <div id="journal" class="hidden">
-    <div class="journal-box">
-      <div class="journal-head">Farwatch · Black Box Fragment Journal <span id="journalCount"></span></div>
-      <div class="journal-list" id="journalList"></div>
-      <div class="journal-foot">Tab closes · A full set of fragments changes the Act V grade and ending eligibility</div>
-    </div>
-  </div>
+  <!-- Dialogue and choices -->
+  <section id="dialogue">
+    <div id="dialogue-name">Beacon</div>
+    <div id="dialogue-text"></div>
+    <div class="dialogue-hint">SPACE / CLICK — continue</div>
+  </section>
+  <section id="choices"></section>
 
-  <!-- upgrade overlay -->
-  <div id="upgrade" class="hidden">
-    <div class="upgrade-box">
-      <div class="upgrade-head" id="upgradeHead">Intermission Refit — choose one</div>
-      <div class="upgrade-cards" id="upgradeCards"></div>
-      <div class="upgrade-foot">Alloy is earned from wrecks and deep surveys · Press 1 / 2 / 3 or click to choose · Press 0 to skip</div>
-    </div>
-  </div>
+  <!-- Bottom centre: route line and context prompt -->
+  <div id="route-line"></div>
+  <div id="prompt"></div>
 
-  <!-- complete overlay -->
-  <div id="complete" class="hidden">
-    <div class="complete-box">
-      <div class="complete-grade" id="gradeLetter">S</div>
-      <div class="complete-title" id="completeTitle">Echoes of the Farwatch Gate — Fin</div>
-      <div class="complete-lines" id="completeLines"></div>
-      <div class="complete-actions"><button id="btnRoam">Free roam</button><button id="btnRestart">Restart</button></div>
-    </div>
-  </div>
+  <!-- Navigation marker for the gold beacon -->
+  <div id="nav-marker"><div id="nav-label">◇ Target</div></div>
 
-  <div id="dmgflash"></div>
-  <div id="fadeveil"></div>
+  <div id="toast"></div>
+  <div id="backend-badge">renderer: —</div>
+  <div id="surface-hud"><span id="oxygen-line"></span></div>
 </div>
 
-<!-- title screen -->
-<div id="title">
+<!-- Title screen -->
+<section id="title-screen">
   <div class="title-inner">
-    <div class="title-kicker">STARWARD</div>
-    <h1>Echoes of the Farwatch Gate</h1>
-    <p class="title-sub">Seventeen years after she vanished, the survey ship Farwatch has sent a distress signal — and at the end of it, woven into the noise, a lullaby only a father and daughter would know.</p>
-    <button id="btnStart">Depart</button>
-    <div class="title-keys">A/D turn · W/S pitch · Shift boost · Space brake · E scan · F dock / land (hold) · J cannon · K missiles · Tab journal · 1/2/3 choose</div>
-    <div class="title-keys">Follow the gold beacon and the on-screen marker — they always point at the next step of the story.</div>
-    <div class="title-note" id="titleNote">Loading the render pipeline…</div>
+    <div class="title-kicker">UNION SURVEY · NOVA LANES</div>
+    <h1>STARWARD</h1>
+    <div class="title-sub">Echoes of the Farwatch Gate</div>
+    <p class="title-story">Seventeen years ago the survey ship Farwatch vanished at the Gate, and Captain Elias Hale was written off as a disgrace. Tonight his ship is broadcasting again — and the signal ends with a lullaby only his daughter has ever heard. Fly the Kestrel. Find the seventeen fragments. Decide what the light is for.</p>
+    <p class="title-guide">Follow the <span class="gold">gold beacon</span> — it always marks your next objective, in the world and at the edge of your screen.</p>
+    <div class="controls">
+      <div><b>A / D</b> steer · <b>W / S</b> pitch · <b>Shift</b> boost · <b>Space</b> brake</div>
+      <div><b>E</b> scan &amp; tune (A/D aligns) · <b>F</b> hold to dock / land / interact</div>
+      <div><b>J</b> cannon · <b>K</b> missile (after lock) · <b>N</b> hail · <b>Tab</b> fragments · <b>M</b> sound</div>
+      <div>On foot: <b>WASD</b> walk · <b>Space</b> jetpack · <b>E</b> collect · <b>F</b> hold at the lander to lift off</div>
+    </div>
+    <button id="start-btn">Launch — SV-KESTREL</button>
+    <div class="title-foot">A five-act space exploration game · Two endings · Seventeen fragments</div>
   </div>
-</div>
+</section>
+
+<!-- Dock trade -->
+<section id="trade-panel" class="modal">
+  <h2 id="trade-title">Dock Services</h2>
+  <div id="trade-wallet"></div>
+  <button id="trade-fuel" class="trade-btn">Refuel +20 <span>5 data</span></button>
+  <button id="trade-repair" class="trade-btn">Repair hull +15 <span>3 alloy</span></button>
+  <button id="trade-missile" class="trade-btn">Missile +1 <span>2 alloy</span></button>
+  <button id="trade-leave" class="trade-btn leave">Undock</button>
+</section>
+
+<!-- Refit choice -->
+<section id="refit-panel" class="modal">
+  <h2 id="refit-title">Refit</h2>
+  <div id="refit-options"></div>
+</section>
+
+<!-- Fragment codex -->
+<section id="codex-panel" class="modal">
+  <h2>Farwatch Fragments — Ship's Codex</h2>
+  <div id="codex-list"></div>
+  <div class="codex-hint">Tab — close</div>
+</section>
+
+<!-- End screen -->
+<section id="end-screen" class="modal">
+  <h2 id="end-title">Ending</h2>
+  <div id="end-stats"></div>
+  <button id="roam-btn" class="trade-btn leave">Keep flying — free roam</button>
+</section>
 
 <script type="module" src="src/main.js"></script>
 </body>

@@ -1,278 +1,297 @@
-// HUD driver: every DOM element from index.html, updated from game state each
-// frame, plus the narrative furniture the v2 script needs — subtitle bar with
-// per-speaker colours, clickable/keyboard choice list, comm portrait, the
-// tuning-scope canvas, the fragment journal and the upgrade picker.
+// hud.js: every DOM element of the cockpit — objective block, ship bars,
+// resource grid, radar, weapon slots, the hexagonal speed pod, discovery
+// log and card, boss bar, context prompt, the route line, and the dialogue
+// runner with branch choices.
+//
+// DIALOGUE RUNNER CONTRACT (a hard-won lesson): when a beat finishes, the
+// runner first clears its playing flag and hides the line, and only THEN
+// fires completion callbacks and observers. Chained scripts (wreck choice ->
+// negotiation -> ending choice) start their next beat from inside those
+// callbacks; if the flag were still set, the next beat would queue behind a
+// dialogue that no longer exists and the chain would deadlock forever.
 
 import { SPEAKERS } from './story.js';
-import { chixiaoPortrait } from './textures.js';
+import { Sfx } from './audio.js';
 
-const $ = (id) => document.getElementById(id);
+const el = (id) => document.getElementById(id);
 
-export function createHud(handlers = {}) {
-  const els = {
-    hud: $('hud'), title: $('title'), titleNote: $('titleNote'),
-    objAct: $('objAct'), objTitle: $('objTitle'), objSub: $('objSub'), objProgress: $('objProgress'),
-    barHull: $('barHull'), barShield: $('barShield'), barFuel: $('barFuel'),
-    numHull: $('numHull'), numShield: $('numShield'), numFuel: $('numFuel'),
-    cargoData: $('cargoData'), cargoArtifact: $('cargoArtifact'), cargoAlloy: $('cargoAlloy'), cargoCrystal: $('cargoCrystal'),
-    fragCount: $('fragCount'), coords: $('coords'), backend: $('backendBadge'),
-    radar: $('radar').getContext('2d'),
-    wCannonStat: $('wCannonStat'), wMissileStat: $('wMissileStat'), lockLine: $('lockLine'),
-    podSpeed: $('podSpeed'), podClock: $('podClock'), podSurvey: $('podSurvey'),
-    bossbar: $('bossbar'), bossHp: $('bossHp'), bossSub: $('bossSub'), bossName: $('bossName'),
-    card: $('card'), cardKind: $('cardKind'), cardTitle: $('cardTitle'), cardBody: $('cardBody'),
-    hint: $('hint'), course: $('courseLine'), log: $('log'),
-    navmarker: $('navmarker'), nmText: $('nmText'), nmArrow: $('nmArrow'),
-    comm: $('comm'), commFace: $('commFace').getContext('2d'), commName: $('commName'),
-    subtitle: $('subtitle'), subSpeaker: $('subSpeaker'), subText: $('subText'),
-    choices: $('choices'),
-    tuner: $('tuner'), tunerCanvas: $('tunerCanvas').getContext('2d'), tunerAlign: $('tunerAlign'), tunerProg: $('tunerProg'),
-    journal: $('journal'), journalList: $('journalList'), journalCount: $('journalCount'),
-    upgrade: $('upgrade'), upgradeCards: $('upgradeCards'), upgradeHead: $('upgradeHead'),
-    complete: $('complete'), gradeLetter: $('gradeLetter'), completeTitle: $('completeTitle'), completeLines: $('completeLines'),
-    dmg: $('dmgflash'), veil: $('fadeveil'),
-  };
-  // paint the comm portrait once
-  {
-    const img = new Image();
-    img.onload = () => els.commFace.drawImage(img, 0, 0);
-    img.src = chixiaoPortrait().image.toDataURL();
-  }
+export const Hud = {
+  root: null,
+  els: {},
+  logEntries: [],
+};
 
-  let cardTimer = 0;
-  const api = {
-    els,
-    setTitleNote(t) { els.titleNote.textContent = t; },
-    setBackend(name) { els.backend.textContent = `Renderer: ${name}`; },
-    begin() { els.title.style.display = 'none'; els.hud.classList.remove('hidden'); },
-    setObjective(act, title, sub, progress = '') {
-      els.objAct.textContent = act; els.objTitle.textContent = title;
-      els.objSub.textContent = sub; els.objProgress.textContent = progress;
-    },
-    setProgress(t) { els.objProgress.textContent = t; },
-    log(title, body, cls = '') {
-      const div = document.createElement('div');
-      div.className = `log-item ${cls}`;
-      div.innerHTML = `<b></b><span></span>`;
-      div.querySelector('b').textContent = title;
-      div.querySelector('span').textContent = body;
-      els.log.prepend(div);
-      while (els.log.children.length > 5) els.log.lastChild.remove();
-      setTimeout(() => { div.style.opacity = '0.55'; }, 9000);
-    },
-    card(kind, title, body, dur = 3.6) {
-      els.cardKind.textContent = kind;
-      els.cardTitle.textContent = title;
-      els.cardBody.textContent = body;
-      els.card.classList.remove('hidden');
-      cardTimer = dur;
-    },
-    hint(t) { els.hint.textContent = t || ''; },
-    course(t) { els.course.textContent = t || ''; },
-    navMarker(m) {
-      if (!m || !m.visible) { els.navmarker.classList.add('hidden'); return; }
-      els.navmarker.classList.remove('hidden');
-      els.navmarker.style.left = `${m.x}px`;
-      els.navmarker.style.top = `${m.y}px`;
-      els.nmText.textContent = m.text || '';
-      els.nmArrow.style.transform = `rotate(${m.angle || 0}deg)`;
-      els.nmArrow.style.opacity = m.offscreen ? '1' : '0';
-    },
-    dmgFlash() {
-      els.dmg.style.opacity = '1';
-      setTimeout(() => { els.dmg.style.opacity = '0'; }, 130);
-    },
-    fade(mid, done) {
-      els.veil.style.opacity = '1';
-      setTimeout(() => {
-        if (mid) mid();
-        els.veil.style.opacity = '0';
-        setTimeout(() => { if (done) done(); }, 650);
-      }, 650);
-    },
-    // ---- dialogue primitives -------------------------------------------------
-    showLine(spkKey, text) {
-      const spk = SPEAKERS[spkKey] || SPEAKERS.system;
-      els.subSpeaker.textContent = spk.name;
-      els.subSpeaker.className = `spk ${spk.cls}`;
-      els.subText.textContent = text;
-      els.subtitle.classList.remove('hidden');
-      if (spkKey === 'chixiao') {
-        els.comm.classList.remove('hidden');
-        els.commName.textContent = 'Silas “Redjaw” Crane';
-      } else if (spkKey === 'shen') {
-        els.comm.classList.remove('hidden');
-        els.commName.textContent = 'Edmund Shaw · Survey Bureau';
-      } else {
-        els.comm.classList.add('hidden');
-      }
-    },
-    hideLine() { els.subtitle.classList.add('hidden'); els.comm.classList.add('hidden'); },
-    showChoices(options, cb) {
-      els.choices.innerHTML = '';
-      els.choices.classList.remove('hidden');
-      api.choiceCb = cb;
-      api.choiceOptions = options;
-      options.forEach((opt, i) => {
-        const b = document.createElement('button');
-        b.className = 'choice';
-        b.innerHTML = `<span class="ckey">${i + 1}</span><span class="ctext"></span><span class="ctag"></span>`;
-        b.querySelector('.ctext').textContent = opt.text;
-        b.querySelector('.ctag').textContent = opt.tag || '';
-        b.addEventListener('click', () => api.pickChoice(i));
-        els.choices.appendChild(b);
-      });
-    },
-    pickChoice(i) {
-      if (!api.choiceCb) return;
-      const cb = api.choiceCb;
-      api.choiceCb = null;
-      els.choices.classList.add('hidden');
-      cb(i);
-    },
-    hideChoices() { els.choices.classList.add('hidden'); api.choiceCb = null; },
-    // ---- tuner ---------------------------------------------------------------
-    showTuner(tuner, t) {
-      els.tuner.classList.remove('hidden');
-      const g = els.tunerCanvas, W = 520, H = 86;
-      g.clearRect(0, 0, W, H);
-      g.fillStyle = 'rgba(10,16,36,0.9)'; g.fillRect(0, 0, W, H);
-      const draw = (fn, color, width) => {
-        g.strokeStyle = color; g.lineWidth = width; g.beginPath();
-        for (let x = 0; x < W; x += 4) {
-          const y = H / 2 + fn(x) * 26;
-          x === 0 ? g.moveTo(x, y) : g.lineTo(x, y);
-        }
-        g.stroke();
-      };
-      draw((x) => tuner.waveY(x, t).goal, 'rgba(183,140,255,0.45)', 2);
-      draw((x) => tuner.waveY(x, t).mine, tuner.align > 0.75 ? '#5ee8a0' : '#37c8ff', 2.6);
-      els.tunerAlign.textContent = `${Math.round(tuner.align * 100)}%`;
-      els.tunerProg.textContent = `${Math.floor(tuner.progress * 100)}%`;
-    },
-    hideTuner() { els.tuner.classList.add('hidden'); },
-    // ---- journal & upgrades ----------------------------------------------------
-    renderJournal(allFragments, collected) {
-      els.journalCount.textContent = `${collected.size} / ${allFragments.length}`;
-      els.journalList.innerHTML = '';
-      for (const f of allFragments) {
-        const div = document.createElement('div');
-        if (collected.has(f.id)) {
-          div.className = 'journal-item';
-          div.innerHTML = `<div class="j-title"></div><div class="j-body"></div>`;
-          div.querySelector('.j-title').textContent = f.title;
-          div.querySelector('.j-body').textContent = f.body;
-        } else {
-          div.className = 'journal-item locked';
-          const where = f.id.includes('planet') ? 'Planetary deep survey' : f.id.includes('derelict') ? 'Derelict salvage' : f.id.includes('wreck') ? 'The Farwatch wreck' : f.id.includes('crystal') || f.id.includes('beast') ? 'Vesper crystal fields' : f.id.includes('gate') ? 'The gate' : 'Deep space';
-          div.innerHTML = `<div class="j-title">Unrecovered fragment</div><div class="j-body">Signal signature: ${where} \u2014 recovered by a deep survey or story event in that area.</div>`;
-        }
-        els.journalList.appendChild(div);
-      }
-    },
-    toggleJournal(force) {
-      const show = force !== undefined ? force : els.journal.classList.contains('hidden');
-      els.journal.classList.toggle('hidden', !show);
-      return show;
-    },
-    showUpgrade(setIdx, cards, alloy, cb) {
-      els.upgradeHead.textContent = `Intermission Refit \u2014 choose one (alloy ${alloy})`;
-      els.upgradeCards.innerHTML = '';
-      els.upgrade.classList.remove('hidden');
-      api.upgradeCb = cb;
-      api.upgradeCards = cards;
-      cards.forEach((c, i) => {
-        const div = document.createElement('div');
-        div.className = 'upgrade-card';
-        div.innerHTML = `<div class="u-name"></div><div class="u-desc"></div><div class="u-cost"></div>`;
-        div.querySelector('.u-name').textContent = `${i + 1} · ${c.name}`;
-        div.querySelector('.u-desc').textContent = c.desc;
-        div.querySelector('.u-cost').textContent = alloy >= c.cost ? `Alloy ${c.cost}` : `Not enough alloy (needs ${c.cost})`;
-        div.style.opacity = alloy >= c.cost ? '1' : '0.5';
-        div.addEventListener('click', () => api.pickUpgrade(i));
-        els.upgradeCards.appendChild(div);
-      });
-    },
-    pickUpgrade(i) {
-      if (!api.upgradeCb) return;
-      const cb = api.upgradeCb;
-      api.upgradeCb = null;
-      els.upgrade.classList.add('hidden');
-      cb(i);
-    },
-    skipUpgrade() {
-      if (!api.upgradeCb) return;
-      const cb = api.upgradeCb;
-      api.upgradeCb = null;
-      els.upgrade.classList.add('hidden');
-      cb(-1);
-    },
-    showComplete(grade, title, lines) {
-      els.gradeLetter.textContent = grade;
-      els.completeTitle.textContent = title;
-      els.completeLines.innerHTML = lines.join('<br>');
-      els.complete.classList.remove('hidden');
-    },
-    hideComplete() { els.complete.classList.add('hidden'); },
-    // ---- per-frame render ------------------------------------------------------
-    render(s) {
-      // s: {ship, cargo, clock, surveyText, fragText, lock, boss, radar:{...}}
-      const sh = s.ship;
-      els.barHull.style.width = `${Math.max(0, sh.hull)}%`;
-      els.barShield.style.width = `${Math.max(0, sh.shield)}%`;
-      els.barFuel.style.width = `${Math.max(0, sh.fuel)}%`;
-      els.numHull.textContent = Math.ceil(sh.hull);
-      els.numShield.textContent = Math.ceil(sh.shield);
-      els.numFuel.textContent = Math.ceil(sh.fuel);
-      els.cargoData.textContent = s.cargo.data;
-      els.cargoArtifact.textContent = s.cargo.artifacts;
-      els.cargoAlloy.textContent = s.cargo.alloy;
-      els.cargoCrystal.textContent = s.cargo.crystals;
-      els.fragCount.textContent = s.fragText;
-      els.coords.textContent = `X ${Math.round(sh.pos.x)} · Y ${Math.round(sh.pos.y)} · Z ${Math.round(sh.pos.z)}`;
-      els.podSpeed.textContent = Math.round(sh.speed * 3.6);
-      els.podClock.textContent = s.clock;
-      els.podSurvey.textContent = s.surveyText;
-      els.wCannonStat.textContent = sh.overheated ? 'OVERHEAT!' : sh.heat > 0.05 ? `Heat ${Math.round(sh.heat * 100)}%` : 'Ready';
-      els.wCannonStat.style.color = sh.overheated ? '#ff7a5c' : '';
-      els.wMissileStat.textContent = `× ${sh.missiles}`;
-      els.lockLine.textContent = s.lockText || 'No lock';
-      if (s.boss) {
-        els.bossbar.classList.remove('hidden');
-        els.bossHp.style.width = `${Math.max(0, (s.boss.hp / s.boss.maxHp) * 100)}%`;
-        els.bossSub.textContent = s.bossSub || '';
-      } else {
-        els.bossbar.classList.add('hidden');
-      }
-      if (cardTimer > 0) {
-        cardTimer -= s.dt;
-        if (cardTimer <= 0) els.card.classList.add('hidden');
-      }
-      // radar
-      const g = els.radar, W = 148, C = W / 2, RANGE = 3000;
-      g.clearRect(0, 0, W, W);
-      g.strokeStyle = 'rgba(80,140,255,0.4)';
-      g.beginPath(); g.arc(C, C, C - 3, 0, 7); g.stroke();
-      g.beginPath(); g.arc(C, C, (C - 3) / 2, 0, 7); g.stroke();
-      const yaw = Math.atan2(s.forward.x, s.forward.z);
-      const plot = (p, color, r = 3) => {
-        const dx = p.x - sh.pos.x, dz = p.z - sh.pos.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist > RANGE) return;
-        const ang = Math.atan2(dx, dz) - yaw;
-        const rr = (dist / RANGE) * (C - 6);
-        g.fillStyle = color;
-        g.beginPath();
-        g.arc(C + Math.sin(ang) * rr, C - Math.cos(ang) * rr, r, 0, 7);
-        g.fill();
-      };
-      for (const p of s.radarPoints || []) plot(p.pos, p.color, p.r);
-      g.fillStyle = '#fff';
-      g.beginPath(); g.moveTo(C, C - 6); g.lineTo(C - 4, C + 5); g.lineTo(C + 4, C + 5); g.closePath(); g.fill();
-    },
-  };
-  $('btnStart').addEventListener('click', () => { if (handlers.onStart) handlers.onStart(); });
-  $('btnRoam').addEventListener('click', () => { api.hideComplete(); if (handlers.onRoam) handlers.onRoam(); });
-  $('btnRestart').addEventListener('click', () => { if (handlers.onRestart) handlers.onRestart(); });
-  return api;
+export function initHud() {
+  Hud.root = el('hud');
+  const ids = ['objective-act', 'objective-text', 'heading-line', 'bar-hull', 'bar-shield', 'bar-fuel',
+    'res-data', 'res-artifact', 'res-alloy', 'res-crystal', 'res-fragments', 'radar', 'coords',
+    'weapon-missiles', 'weapon-lock', 'speed-value', 'clock-value', 'survey-value', 'prompt',
+    'route-line', 'log', 'discovery-card', 'discovery-title', 'discovery-text', 'bossbar',
+    'boss-hull', 'boss-core', 'boss-engines', 'boss-comms', 'dialogue', 'dialogue-name',
+    'dialogue-text', 'choices', 'nav-marker', 'nav-label', 'toast', 'backend-badge',
+    'scan-panel', 'scan-wave', 'scan-status', 'vignette-flash', 'surface-hud', 'oxygen-line'];
+  for (const id of ids) Hud.els[id] = el(id);
+  Hud.els.radarCtx = Hud.els.radar ? Hud.els.radar.getContext('2d') : null;
 }
+
+function bar(elm, frac) {
+  if (!elm) return;
+  const f = Math.max(0, Math.min(1, frac));
+  elm.style.width = `${(f * 100).toFixed(1)}%`;
+  elm.classList.toggle('low', f < 0.28);
+}
+
+export function updateShipStats(s) {
+  bar(Hud.els['bar-hull'], s.hull / s.hullMax);
+  bar(Hud.els['bar-shield'], s.shield / s.shieldMax);
+  bar(Hud.els['bar-fuel'], s.fuel / s.fuelMax);
+  Hud.els['res-data'].textContent = String(Math.floor(s.data));
+  Hud.els['res-artifact'].textContent = String(s.artifacts);
+  Hud.els['res-alloy'].textContent = String(Math.floor(s.alloy));
+  Hud.els['res-crystal'].textContent = `${s.crystals}/3`;
+  const fragCount = s.fragments instanceof Set ? s.fragments.size : s.fragments;
+  Hud.els['res-fragments'].textContent = `${fragCount}/17`;
+}
+
+export function setObjective(actLabel, text) {
+  if (Hud.els['objective-act']) Hud.els['objective-act'].textContent = actLabel;
+  if (Hud.els['objective-text']) Hud.els['objective-text'].textContent = text;
+}
+
+export function setHeading(text) {
+  if (Hud.els['heading-line']) Hud.els['heading-line'].textContent = text;
+}
+
+export function setPrompt(text) {
+  const p = Hud.els.prompt;
+  if (!p) return;
+  p.textContent = text || '';
+  p.classList.toggle('visible', !!text);
+}
+
+export function setRouteLine(text) {
+  const r = Hud.els['route-line'];
+  if (!r) return;
+  r.textContent = text || '';
+  r.classList.toggle('visible', !!text);
+}
+
+export function setSpeedPod({ speed, clockSeconds, surveyDone, surveyTotal }) {
+  if (Hud.els['speed-value']) Hud.els['speed-value'].textContent = `${Math.round(speed)}`;
+  if (Hud.els['clock-value']) {
+    const m = Math.floor(clockSeconds / 60), ss = Math.floor(clockSeconds % 60);
+    Hud.els['clock-value'].textContent = `${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+  }
+  if (Hud.els['survey-value']) Hud.els['survey-value'].textContent = `${surveyDone}/${surveyTotal}`;
+}
+
+export function setWeapons({ missiles, lockState }) {
+  if (Hud.els['weapon-missiles'] && missiles !== undefined) Hud.els['weapon-missiles'].textContent = String(missiles);
+  if (Hud.els['weapon-lock'] && lockState !== undefined) {
+    Hud.els['weapon-lock'].textContent = lockState || '';
+    Hud.els['weapon-lock'].classList.toggle('locked', lockState === 'LOCKED');
+  }
+}
+
+export function setCoords(x, y, z) {
+  if (Hud.els.coords) Hud.els.coords.textContent = `${Math.round(x)}, ${Math.round(y)}, ${Math.round(z)}`;
+}
+
+export function logDiscovery(text, kind = 'info') {
+  Hud.logEntries.push({ text, kind });
+  if (Hud.logEntries.length > 7) Hud.logEntries.shift();
+  const log = Hud.els.log;
+  if (!log) return;
+  log.innerHTML = Hud.logEntries.map((e) => `<div class="log-entry ${e.kind}">${e.text}</div>`).join('');
+}
+
+let discoveryTimer = null;
+export function showDiscoveryCard(title, text, seconds = 5) {
+  const card = Hud.els['discovery-card'];
+  if (!card) return;
+  Hud.els['discovery-title'].textContent = title;
+  Hud.els['discovery-text'].textContent = text;
+  card.classList.add('visible');
+  clearTimeout(discoveryTimer);
+  discoveryTimer = setTimeout(() => card.classList.remove('visible'), seconds * 1000);
+}
+
+export function setBossBar(visible, { hull, core, engines, comms } = {}) {
+  const b = Hud.els.bossbar;
+  if (!b) return;
+  b.classList.toggle('visible', !!visible);
+  if (!visible) return;
+  bar(Hud.els['boss-hull'], hull);
+  bar(Hud.els['boss-core'], core);
+  bar(Hud.els['boss-engines'], engines);
+  bar(Hud.els['boss-comms'], comms);
+}
+
+let toastTimer = null;
+export function toast(text, seconds = 3) {
+  const t = Hud.els.toast;
+  if (!t) return;
+  t.textContent = text;
+  t.classList.add('visible');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('visible'), seconds * 1000);
+}
+
+export function flashVignette(color = 'rgba(255,60,40,0.35)') {
+  const v = Hud.els['vignette-flash'];
+  if (!v) return;
+  v.style.background = `radial-gradient(ellipse at center, transparent 55%, ${color} 100%)`;
+  v.classList.add('on');
+  setTimeout(() => v.classList.remove('on'), 130);
+}
+
+export function setScanPanel(visible, progress = 0, statusText = '') {
+  const p = Hud.els['scan-panel'];
+  if (!p) return;
+  p.classList.toggle('visible', !!visible);
+  if (visible) {
+    Hud.els['scan-wave'].style.width = `${Math.round(progress * 100)}%`;
+    Hud.els['scan-status'].textContent = statusText;
+  }
+}
+
+// Radar: top-down blips around the ship, rotated by ship yaw so "up" on the
+// radar is where the nose points. Range ~2600 units to the rim.
+export function drawRadar(shipPos, yaw, blips, range = 2600) {
+  const ctx = Hud.els.radarCtx;
+  if (!ctx) return;
+  const S = 150, C = S / 2, RANGE = range;
+  ctx.clearRect(0, 0, S, S);
+  ctx.strokeStyle = 'rgba(55,200,255,0.35)';
+  ctx.lineWidth = 1;
+  for (const r of [24, 48, 72]) { ctx.beginPath(); ctx.arc(C, C, r, 0, 7); ctx.stroke(); }
+  ctx.beginPath(); ctx.moveTo(C, 4); ctx.lineTo(C, S - 4); ctx.moveTo(4, C); ctx.lineTo(S - 4, C); ctx.stroke();
+  const cos = Math.cos(-yaw), sin = Math.sin(-yaw);
+  for (const blip of blips) {
+    let dx = (blip.pos.x - shipPos.x), dz = (blip.pos.z - shipPos.z);
+    const dist = Math.hypot(dx, dz);
+    if (dist > RANGE) { dx *= RANGE / dist; dz *= RANGE / dist; }
+    const rx = dx * cos - dz * sin, rz = dx * sin + dz * cos;
+    const px = C + (rx / RANGE) * (C - 6), py = C + (rz / RANGE) * (C - 6);
+    ctx.fillStyle = blip.color;
+    ctx.beginPath(); ctx.arc(px, py, blip.big ? 4 : 2.6, 0, 7); ctx.fill();
+    if (blip.big) { ctx.strokeStyle = blip.color; ctx.beginPath(); ctx.arc(px, py, 7, 0, 7); ctx.stroke(); }
+  }
+  // Own ship: a small triangle at centre, nose up.
+  ctx.fillStyle = '#eaf6ff';
+  ctx.beginPath(); ctx.moveTo(C, C - 7); ctx.lineTo(C - 4.5, C + 5); ctx.lineTo(C + 4.5, C + 5); ctx.closePath(); ctx.fill();
+}
+
+// ---------------------------------------------------------------------------
+// Dialogue runner. See the contract at the top of this file.
+// ---------------------------------------------------------------------------
+export const Dialogue = {
+  playing: false,
+  queue: [],
+  current: null,
+  charTimer: null,
+  onDone: null,
+  choiceHandler: null,
+  observers: [],
+
+  isPlaying() { return this.playing; },
+
+  onEvent(fn) { this.observers.push(fn); },
+
+  play(script, onDone = null) {
+    if (!script || script.length === 0) { if (onDone) onDone(); return; }
+    if (this.playing) { // queue behind the running script, never interrupt
+      this.queue.push({ script, onDone });
+      return;
+    }
+    this.playing = true;
+    this.queue = this.queue; // keep reference stable
+    this._beats = [...script];
+    this.onDone = onDone;
+    this._next();
+  },
+
+  _next() {
+    const beat = this._beats.shift();
+    if (!beat) { this._finish(); return; }
+    this.current = beat;
+    if (beat.choice) { this._showChoice(beat); return; }
+    this._showLine(beat);
+  },
+
+  _showLine(beat) {
+    const box = Hud.els.dialogue;
+    const speaker = SPEAKERS[beat.who] || SPEAKERS.narrator;
+    Hud.els['dialogue-name'].textContent = speaker.name;
+    Hud.els['dialogue-name'].style.color = speaker.color;
+    Hud.els['dialogue-text'].textContent = beat.text;
+    box.classList.add('visible');
+    // Reading time scales with length; a click or Space also advances.
+    const ms = Math.min(7000, Math.max(1900, beat.text.length * 42));
+    clearTimeout(this.charTimer);
+    this.charTimer = setTimeout(() => this._advance(), ms);
+  },
+
+  _showChoice(beat) {
+    const box = Hud.els.dialogue;
+    Hud.els['dialogue-name'].textContent = 'Clara — choose';
+    Hud.els['dialogue-name'].style.color = SPEAKERS.clara.color;
+    Hud.els['dialogue-text'].textContent = 'How do you answer?';
+    box.classList.add('visible');
+    const wrap = Hud.els.choices;
+    wrap.innerHTML = '';
+    wrap.classList.add('visible');
+    beat.choice.forEach((option, i) => {
+      const btn = document.createElement('button');
+      btn.className = 'choice-btn';
+      btn.textContent = `${i + 1} · ${option.label}`;
+      btn.addEventListener('click', () => this._choose(beat, i));
+      wrap.appendChild(btn);
+    });
+    this._pendingChoice = beat;
+  },
+
+  chooseIndex(i) {
+    if (this._pendingChoice) this._choose(this._pendingChoice, i);
+  },
+
+  _choose(beat, i) {
+    const option = beat.choice[i];
+    if (!option) return;
+    this._pendingChoice = null;
+    Hud.els.choices.classList.remove('visible');
+    Hud.els.choices.innerHTML = '';
+    Sfx.choice();
+    for (const fn of this.observers) fn({ type: 'choice', flag: option.flag, option });
+    if (this.choiceHandler) this.choiceHandler(option.flag, option);
+    // The reply lines play as part of this same script, then we continue.
+    this._beats = [...(option.reply || []), ...this._beats];
+    this._next();
+  },
+
+  _advance() {
+    if (this._pendingChoice) return; // choices need an explicit pick
+    clearTimeout(this.charTimer);
+    this._next();
+  },
+
+  advance() { // external: click / Space
+    if (this.playing && !this._pendingChoice) this._advance();
+  },
+
+  _finish() {
+    // CONTRACT: clear state and hide FIRST, then notify. Chained scripts
+    // started from the callback must see playing === false.
+    const done = this.onDone;
+    this.playing = false;
+    this.current = null;
+    this.onDone = null;
+    clearTimeout(this.charTimer);
+    Hud.els.dialogue.classList.remove('visible');
+    Hud.els.choices.classList.remove('visible');
+    for (const fn of this.observers) fn({ type: 'scriptDone' });
+    if (done) done();
+    const next = this.queue.shift();
+    if (next) this.play(next.script, next.onDone);
+  },
+};

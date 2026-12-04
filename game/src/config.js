@@ -1,74 +1,132 @@
-// STARWARD v2 — shared tuning: palette, world anchors, act lighting rigs.
-// Everything visual that more than one module needs lives here so the five
-// acts stay consistent: one deep-space blue, one energy cyan, crystal violet,
-// pirate ember red, alliance gold.
+// STARWARD — Echoes of the Farwatch Gate
+// config.js: every shared constant of the game lives here — palette, world anchors,
+// ship tuning, planet catalogue and scoring weights. Other modules import from this
+// file only; nothing here touches the DOM or three.js.
 
-export const COLORS = {
-  deep: 0x04122e,
-  cyan: 0x37c8ff,
-  thrust: 0x2f7bff,
-  violet: 0xb78cff,
-  ember: 0xff6a3c,
-  gold: 0xf5c86b,
-  hull: 0x9fb6d9,
-  dark: 0x1a2438,
+export const GAME_TITLE = 'STARWARD';
+export const GAME_SUBTITLE = 'Echoes of the Farwatch Gate';
+export const SHIP_NAME = 'Kestrel';
+export const SHIP_REGISTRY = 'SV-KESTREL';
+export const PILOT_NAME = 'Clara Hale';
+export const WALLET_ADDRESS = '43fUcMgyyfuS1wrRYWk4B232j7VHrCQC3dLa53HvEL8T';
+
+// Cinematic blue palette (design document, part 02).
+export const PALETTE = {
+  deepSpace: 0x04122e,
+  energyCyan: 0x37c8ff,
+  thrustBlue: 0x2f7bff,
+  crystalViolet: 0xb78cff,
+  pirateOrange: 0xff7a2a,
+  pirateRed: 0xff4d4d,
+  unionGold: 0xffd98a,
+  floraPink: 0xd86fb0,
+  floraViolet: 0x7a4fd0,
+  beaconGold: 0xffc84d,
+  hullWhite: 0xdfe8f2,
+  hullShadow: 0x5a6c82,
 };
 
-export const WORLD = {
-  // name, position, radius — the fixed anchors every act is staged around.
-  citadel: { name: 'Helios Citadel', pos: [-4300, 200, 2700], r: 300 },
-  outpost: { name: 'Meridian Anchorage', pos: [300, -80, -1400], r: 170 },
-  belt: { center: [-1900, 0, 600], r: 1500, rocks: 420 },
-  wreck: { name: 'Farwatch Wreck', pos: [-1250, 140, -350], r: 130 },
-  ailriss: { name: 'Vesper', pos: [3900, 350, 2900], r: 205, landable: true },
-  terra: { name: 'Nova Terra', pos: [-5000, -700, 600], r: 320 },
-  gate: { name: 'Farwatch Gate', pos: [5400, -200, -3400], r: 300 },
-  // Eight scattered survey worlds. hue picks the procedural surface recipe.
-  planets: [
-    { name: 'Scarmark', pos: [-2600, 500, -2400], r: 120, hue: 0.08 },
-    { name: 'Frostring', pos: [1500, -600, 1800], r: 95, hue: 0.55 },
-    { name: 'Magcore', pos: [-600, 900, 3400], r: 110, hue: 0.03 },
-    { name: 'Mistmarsh', pos: [2600, 200, -600], r: 88, hue: 0.36 },
-    { name: 'Hush', pos: [-3600, -300, -600], r: 100, hue: 0.72 },
-    { name: 'Twin Prime', pos: [800, 700, -3200], r: 76, hue: 0.62 },
-    { name: 'Twin Second', pos: [1150, 640, -3050], r: 64, hue: 0.58 },
-    { name: 'Emberfall', pos: [-1500, -900, 2400], r: 92, hue: 0.05 },
-  ],
-  derelicts: [
-    { name: 'Nameless Ruin', pos: [-2900, 260, 1500], r: 60 },
-    { name: 'Broken Freighter', pos: [2100, -350, 2900], r: 60 },
-  ],
+// Fixed world anchors (design document: the map never randomises its landmarks).
+export const ANCHORS = {
+  headquarters: { position: [-4300, 200, 2700], radius: 300, name: 'Helios Citadel' },
+  outpost: { position: [300, -80, -1400], radius: 170, name: 'Meridian Anchorage' },
+  asteroidBelt: { position: [-1900, 0, 600], radius: 1500, count: 420 },
+  vesper: { position: [3900, 350, 2900], radius: 205, name: 'Vesper' },
+  novaTerra: { position: [-5000, -700, 600], radius: 320, name: 'Nova Terra' },
+  signalBuoy: { position: [-1150, 140, -350], radius: 26, name: 'Signal Buoy' },
+  wreck: { position: [-2950, 320, -2450], radius: 190, name: 'Farwatch Wreck' },
+  escapePod: { position: [-2450, 180, -1950], radius: 22, name: 'Escape Pod' },
+  gate: { position: [5400, 950, -3800], radius: 420, name: 'Farwatch Gate' },
+  flagshipAmbush: { position: [1500, 300, 900], name: 'Redjaw Ambush Point' },
 };
 
-// Per-act lighting direction (plan §02): key light colour, fog, exposure,
-// bloom strength and the environment tint the PMREM rig is graded with.
-export const ACT_RIGS = [
-  { key: 0xbfd9ff, keyI: 2.6, fog: 0x0a1c40, fogD: 0.000055, exp: 1.1, bloom: 0.75, env: 0.55, amb: 0x24406e },
-  { key: 0xd8dee8, keyI: 2.2, fog: 0x27333f, fogD: 0.00011, exp: 1.02, bloom: 0.65, env: 0.4, amb: 0x1c2836 },
-  { key: 0xffb36b, keyI: 2.8, fog: 0x3a2410, fogD: 0.00008, exp: 1.12, bloom: 0.8, env: 0.5, amb: 0x3a2a18 },
-  { key: 0xff8a70, keyI: 2.5, fog: 0x2a0d08, fogD: 0.000075, exp: 1.08, bloom: 0.95, env: 0.45, amb: 0x361a12 },
-  { key: 0xfff1cf, keyI: 2.7, fog: 0x0a1c40, fogD: 0.00003, exp: 1.16, bloom: 0.9, env: 0.65, amb: 0x2a3c5e },
+// The eight surveyable planets scattered around the lanes, plus Vesper and
+// Nova Terra above. survey: 'surface' scan yields data, 'deep' scan yields the
+// listed prize. fragmentId is set on the five planets whose deep layer hides a
+// black-box fragment of the Farwatch.
+export const PLANETS = [
+  { id: 'frostring', name: 'Frostring', position: [-3600, -500, -800], radius: 150, kind: 'ice', data: 14, deepPrize: 'fragment', fragmentId: 'frag-frostring' },
+  { id: 'scarmark', name: 'Scarmark', position: [1200, 700, -2900], radius: 170, kind: 'scarred', data: 16, deepPrize: 'fragment', fragmentId: 'frag-scarmark' },
+  { id: 'magcore', name: 'Magcore', position: [-800, -900, 3400], radius: 160, kind: 'lava', data: 15, deepPrize: 'fragment', fragmentId: 'frag-magcore' },
+  { id: 'mistmarsh', name: 'Mistmarsh', position: [2600, -600, 300], radius: 145, kind: 'mist', data: 12, deepPrize: 'fragment', fragmentId: 'frag-mistmarsh' },
+  { id: 'hush', name: 'Hush', position: [600, 1200, 1500], radius: 130, kind: 'silent', data: 18, deepPrize: 'fragment', fragmentId: 'frag-hush' },
+  { id: 'twin-prime', name: 'Twin Prime', position: [-1500, 800, -3400], radius: 120, kind: 'twin', data: 10, deepPrize: 'artifact' },
+  { id: 'twin-second', name: 'Twin Second', position: [-1150, 860, -3250], radius: 95, kind: 'twin', data: 10, deepPrize: 'alloy' },
+  { id: 'emberfall', name: 'Emberfall', position: [3400, -300, -1800], radius: 155, kind: 'ember', data: 13, deepPrize: 'artifact' },
 ];
 
+// Ship tuning. The Kestrel always cruises; the pilot steers, pitches, boosts
+// and brakes but never throttles to a stop in open space.
 export const SHIP_TUNING = {
-  cruise: 95,          // constant forward speed, units per second
-  boostMul: 2.6,        // Shift boost multiplier (burns fuel)
-  brakeMul: 0.25,       // Space brake multiplier
-  yawRate: 1.15,        // rad/s at full A/D
-  pitchRate: 0.85,      // rad/s at full W/S
-  fuelBurn: 1.15,       // per second while boosting
-  shieldRegen: 2.4,     // per second after 5 s without damage
-  cannonHeat: 0.22,     // per shot; 1.0 = overheated
-  heatCool: 0.55,       // per second
-  missileAmmo: 6,
-  lockTime: 1.1,        // seconds of tracking to lock a missile
+  cruiseSpeed: 120,
+  boostSpeed: 330,
+  brakeSpeed: 26,
+  yawRate: 0.95, // radians per second at full A/D input
+  pitchRate: 0.62,
+  maxPitch: 0.85,
+  boostFuelPerSecond: 0.55,
+  cruiseFuelPerSecond: 0.045,
+  scanFuelCost: 1.2,
+  collisionHullLoss: 6,
 };
 
-export const GRADE = {
-  // score = data + artifacts*15 + crystals*25 + fragments*10 + boss bonus
-  bossDestroyed: 40,
-  bossDisabled: 30,
-  bossParley: 35,
-  fullSurvey: 5,
-  sTime: 1500,          // generous v2 par: five acts, story-first pacing
+// Surface tuning for the Vesper crystal fields.
+export const SURFACE_TUNING = {
+  walkSpeed: 26,
+  jetSpeed: 15,
+  gravity: -34,
+  collectRange: 9,
+  stormWarningSeconds: 75,
+  stormEscapeSeconds: 45,
 };
+
+// Combat tuning. The flagship fight isreadable and winnable: readable, winnable, with
+// three distinct resolutions (destroy, disable, negotiate).
+export const COMBAT_TUNING = {
+  flagshipHull: 100,
+  flagshipCoreShare: 0.55, // core takes the majority of the kill
+  engineHealth: 30,
+  commsHealth: 22,
+  fighterHealth: 12,
+  cannonDamage: 2.6,
+  cannonCooldown: 0.16,
+  missileDamage: 9,
+  missileLockSeconds: 1.1,
+  missileCooldown: 0.9,
+  shieldRegenDelay: 6,
+  shieldRegenRate: 4.5,
+  volleyWarningSeconds: 2.2,
+  jumpChargeSeconds: 45,
+  negotiateMinFragments: 6,
+};
+
+// Interaction rule (hard-won): every F action is hold-to-trigger with a short
+// cooldown, never an edge trigger — low frame rates drop edges.
+export const INTERACT = {
+  holdSeconds: 1.4,
+  cooldownSeconds: 1.0,
+  dockRangePad: 190, // usable range = anchor radius + this pad
+  landMaxSpeed: 60,
+  landBandPad: 170, // orbit band = planet radius + this pad
+};
+
+// Scoring for the debrief screen (design: data + artifacts + crystals + feats).
+export const SCORING = {
+  artifactPoints: 15,
+  crystalPoints: 25,
+  flagshipDestroyedPoints: 40,
+  surveyCompletePoints: 5,
+  fragmentPoints: 6,
+  endingPoints: 30,
+  sRankMinScore: 320,
+  sRankMaxSeconds: 1500,
+};
+
+// Act lighting moods: key light colour, fog colour, exposure, ambient warmth.
+export const ACT_MOODS = [
+  { key: 0xcfe8ff, fog: 0x061a38, exposure: 1.12, name: 'Departure' },
+  { key: 0xe8f2f0, fog: 0x11242a, exposure: 1.02, name: 'The Wreck' },
+  { key: 0xffc37a, fog: 0x2a1a10, exposure: 1.16, name: 'Crystal Fields' },
+  { key: 0xff9a7a, fog: 0x2a0d0d, exposure: 1.08, name: 'Redjaw' },
+  { key: 0xfff2cf, fog: 0x0a1c30, exposure: 1.2, name: 'Bring the Light Home' },
+];

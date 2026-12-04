@@ -1,279 +1,212 @@
-// Vesper surface: third-person on-foot segment. Warm sunset key light with
-// real shadows, rumpled heightfield ground (the mesh is displaced by the same
-// groundHeight() the walker stands on), floating islands, crystal clusters,
-// alien flora and the wandering beast the story calls a star-whale calf.
+// surface.js: the Vesper crystal fields on foot. Third-person astronaut
+// with WASD movement and a jetpack hop, the resonance puzzle (the three core
+// clusters light in sequence — collect them in the order they sing), loose
+// black-box shards, wandering beasts that startle, and the crystal-storm
+// escape that ends the act: when the third core is taken the field exhales,
+// and the pilot has one storm window to get back to the lander.
 
 import * as THREE from 'three';
-import { groundMaps, glowSprite } from './textures.js';
-import { buildAstronaut, glowSpriteMesh, MAT } from './models.js';
-import { makeRng } from './random.js';
+import { SURFACE_TUNING } from './config.js';
+import { buildAstronaut } from './models.js';
+import { held, axis, updateInteract } from './input.js';
+import { Sfx } from './audio.js';
+import { toast } from './hud.js';
 
-export function groundHeight(x, z) {
-  return Math.sin(x * 0.045) * 1.7 + Math.cos(z * 0.055) * 1.5 + Math.sin((x + z) * 0.021) * 2.4;
+export const Surface = {
+  active: false,
+  astronaut: null,
+  pos: new THREE.Vector3(0, 0, 14),
+  velY: 0,
+  facing: Math.PI, // face -Z (toward the field from the lander)
+  walkPhase: 0,
+  coresCollected: 0,
+  resonanceIndex: 0,
+  storm: { active: false, timeLeft: 0, warned: false },
+  collectHold: 0,
+  time: 0,
+};
+
+const _camTarget = new THREE.Vector3();
+// Must match the surface group's offset in world.js.
+export const SURFACE_OFFSET_Y = -9000;
+
+export function enterSurface(scene, parts) {
+  if (!Surface.astronaut) {
+    Surface.astronaut = buildAstronaut();
+    scene.add(Surface.astronaut);
+  }
+  Surface.astronaut.visible = true;
+  Surface.active = true;
+  Surface.pos.set(0, parts.heightAt(0, 14), 14);
+  Surface.facing = Math.PI;
+  Surface.coresCollected = 0;
+  Surface.resonanceIndex = 0;
+  Surface.storm.active = false;
+  Surface.time = 0;
+  return Surface;
 }
 
-const CRYSTAL_SPOTS = [
-  { x: 26, z: -18, quest: true },
-  { x: -34, z: -30, quest: true },
-  { x: 8, z: -52, quest: true },
-  { x: 48, z: 22, quest: false },
-  { x: -52, z: 14, quest: false },
-];
+export function exitSurface() {
+  Surface.active = false;
+  if (Surface.astronaut) Surface.astronaut.visible = false;
+}
 
-export function createSurface(events = {}) {
-  const scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2(0x54331c, 0.0038);
+// The currently-lit core cluster (resonance order is fixed 0,1,2 — the
+// sequence the field "sings"). Returns null when all three are collected.
+export function currentCore(parts) {
+  if (Surface.resonanceIndex >= parts.cores.length) return null;
+  return parts.cores[Surface.resonanceIndex];
+}
 
-  // gradient sky dome with a ringed sister world hanging in it
-  {
-    const c = document.createElement('canvas');
-    c.width = 512; c.height = 256;
-    const g = c.getContext('2d');
-    const grad = g.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0, '#1c2f5e'); grad.addColorStop(0.45, '#7a4a6e'); grad.addColorStop(0.75, '#d97e4a'); grad.addColorStop(1, '#3a2418');
-    g.fillStyle = grad; g.fillRect(0, 0, 512, 256);
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    const sky = new THREE.Mesh(new THREE.SphereGeometry(900, 24, 14), new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false }));
-    scene.add(sky);
-    const sister = new THREE.Group();
-    const orb = new THREE.Mesh(new THREE.SphereGeometry(46, 24, 18), new THREE.MeshBasicMaterial({ color: 0x8fb6e8, fog: false }));
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(74, 3.4, 6, 40), new THREE.MeshBasicMaterial({ color: 0xd9c8ff, transparent: true, opacity: 0.65, fog: false }));
-    ring.rotation.x = Math.PI / 2.4;
-    sister.add(orb, ring);
-    sister.position.set(-320, 300, -620);
-    scene.add(sister);
+export function updateSurface(dt, camera, parts, state, events) {
+  if (!Surface.active || !Surface.astronaut) return;
+  Surface.time += dt;
+  const T = SURFACE_TUNING;
+  const a = Surface.astronaut;
+
+  // Movement: WASD in field space (the camera looks toward -Z over the
+  // field), astronaut turns to face the movement direction.
+  const mx = axis(['KeyA'], ['KeyD']);
+  const mz = axis(['KeyW'], ['KeyS']); // W gives mz=-1: forward on the field is -Z
+  const moving = mx !== 0 || mz !== 0;
+  if (moving) {
+    const targetFacing = Math.atan2(mx, mz);
+    let diff = targetFacing - Surface.facing;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    Surface.facing += diff * Math.min(1, dt * 10);
+    const len = Math.hypot(mx, mz);
+    Surface.pos.x += (mx / len) * T.walkSpeed * dt;
+    Surface.pos.z += (mz / len) * T.walkSpeed * dt;
+    Surface.walkPhase += dt * 9;
   }
-
-  const sun = new THREE.DirectionalLight(0xffb36b, 2.9);
-  sun.position.set(120, 150, 60);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.camera.left = -110; sun.shadow.camera.right = 110;
-  sun.shadow.camera.top = 110; sun.shadow.camera.bottom = -110;
-  sun.shadow.camera.far = 480;
-  sun.shadow.bias = -0.0006;
-  scene.add(sun);
-  scene.add(new THREE.HemisphereLight(0x8a6a9e, 0x2e1c10, 0.75));
-
-  // ground
-  const gmaps = groundMaps(33);
-  gmaps.map.repeat.set(9, 9); gmaps.normalMap.repeat.set(9, 9);
-  const groundGeo = new THREE.PlaneGeometry(460, 460, 96, 96);
-  groundGeo.rotateX(-Math.PI / 2);
-  {
-    const p = groundGeo.attributes.position;
-    for (let i = 0; i < p.count; i++) p.setY(i, groundHeight(p.getX(i), p.getZ(i)));
-    groundGeo.computeVertexNormals();
+  // Jetpack hop.
+  const groundY = parts.heightAt(Surface.pos.x, Surface.pos.z);
+  if (held('Space') && Surface.pos.y <= groundY + 0.05) {
+    Surface.velY = T.jetSpeed;
+    Sfx.jet();
   }
-  const ground = new THREE.Mesh(groundGeo, new THREE.MeshStandardMaterial({
-    map: gmaps.map, normalMap: gmaps.normalMap, roughness: 0.94, metalness: 0.02,
-  }));
-  ground.receiveShadow = true;
-  scene.add(ground);
+  Surface.velY += T.gravity * dt;
+  Surface.pos.y += Surface.velY * dt;
+  if (Surface.pos.y < groundY) { Surface.pos.y = groundY; Surface.velY = 0; }
+  // Keep the pilot inside the field bowl.
+  const rr = Math.hypot(Surface.pos.x, Surface.pos.z);
+  if (rr > 195) { Surface.pos.x *= 195 / rr; Surface.pos.z *= 195 / rr; }
 
-  const rng = makeRng(2024);
-  // floating islands
-  for (let i = 0; i < 7; i++) {
-    const isl = new THREE.Mesh(new THREE.ConeGeometry(7 + rng() * 9, 10 + rng() * 8, 7),
-      new THREE.MeshStandardMaterial({ map: gmaps.map, roughness: 0.95 }));
-    isl.position.set((rng() - 0.5) * 320, 34 + rng() * 42, (rng() - 0.5) * 320);
-    isl.rotation.x = Math.PI;
-    scene.add(isl);
-  }
-  // flora: glowing fronds
-  const floraMat = new THREE.MeshStandardMaterial({ color: 0x3f7a52, roughness: 0.8, emissive: 0x1d5c38, emissiveIntensity: 0.5 });
-  for (let i = 0; i < 60; i++) {
-    const x = (rng() - 0.5) * 380, z = (rng() - 0.5) * 380;
-    if (Math.hypot(x - 10, z - 14) < 12) continue;
-    const f = new THREE.Mesh(new THREE.ConeGeometry(0.5 + rng() * 0.7, 2.6 + rng() * 3.4, 5), floraMat);
-    f.position.set(x, groundHeight(x, z) + 1.4, z);
-    f.rotation.z = (rng() - 0.5) * 0.5;
-    scene.add(f);
-  }
-  // glowing moss patches
-  for (let i = 0; i < 26; i++) {
-    const x = (rng() - 0.5) * 340, z = (rng() - 0.5) * 340;
-    const m = glowSpriteMesh('#7dffb0', 3 + rng() * 4, 0.3);
-    m.position.set(x, groundHeight(x, z) + 0.5, z);
-    scene.add(m);
-  }
+  // The astronaut is a child of the surface group, so local field
+  // coordinates are correct here; the camera (scene root) needs the offset.
+  a.position.set(Surface.pos.x, Surface.pos.y, Surface.pos.z);
+  a.rotation.y = Surface.facing;
+  // Procedural limb swing.
+  const swing = moving ? Math.sin(Surface.walkPhase) * 0.55 : 0;
+  a.userData.armL.rotation.x = swing;
+  a.userData.armR.rotation.x = -swing;
+  a.userData.legL.rotation.x = -swing * 0.9;
+  a.userData.legR.rotation.x = swing * 0.9;
+  const jetting = Surface.pos.y > groundY + 0.1;
+  a.userData.jetGlowL.material.opacity = jetting ? 0.8 : 0;
+  a.userData.jetGlowR.material.opacity = jetting ? 0.8 : 0;
 
-  // crystal clusters: instanced shards per cluster + a hero crystal
-  const crystalMat = new THREE.MeshStandardMaterial({
-    color: 0x8a5cff, emissive: 0x7a3cff, emissiveIntensity: 1.5,
-    roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.94,
+  // Camera: third person, south of the pilot looking north over the field
+  // (the surface group sits at y = SURFACE_OFFSET_Y in the world).
+  _camTarget.set(Surface.pos.x, Surface.pos.y + SURFACE_OFFSET_Y + 6.5, Surface.pos.z + 13.5);
+  camera.position.lerp(_camTarget, 1 - Math.exp(-dt * 4.5));
+  camera.lookAt(Surface.pos.x, Surface.pos.y + SURFACE_OFFSET_Y + 2.4, Surface.pos.z - 10);
+
+  // Resonance cores: only the lit cluster can be collected; it pulses hard.
+  const core = currentCore(parts);
+  parts.cores.forEach((c, i) => {
+    const isLit = i === Surface.resonanceIndex && !c.collected;
+    const pulse = isLit ? 1.6 + Math.sin(Surface.time * 4) * 0.5 : 0.5;
+    c.group.userData.mat.emissiveIntensity = c.collected ? 0.08 : pulse;
+    c.group.userData.halo.material.opacity = c.collected ? 0.05 : (isLit ? 0.85 : 0.35);
   });
-  const clusters = CRYSTAL_SPOTS.map((spot) => {
-    const grp = new THREE.Group();
-    const n = 9;
-    const inst = new THREE.InstancedMesh(new THREE.OctahedronGeometry(1), crystalMat, n);
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
-    for (let i = 0; i < n; i++) {
-      const a = (i / n) * Math.PI * 2, rad = i === 0 ? 0 : 1.6 + rng() * 1.6;
-      const sx = spot.x + Math.cos(a) * rad, sz = spot.z + Math.sin(a) * rad;
-      const s = i === 0 ? 3.4 : 1 + rng() * 1.8;
-      e.set((rng() - 0.5) * 0.5, rng() * 3, (rng() - 0.5) * 0.5); q.setFromEuler(e);
-      m4.compose(new THREE.Vector3(sx, groundHeight(sx, sz) + s * 0.7, sz), q, new THREE.Vector3(0.55, s, 0.55));
-      inst.setMatrixAt(i, m4);
-    }
-    inst.castShadow = true;
-    grp.add(inst);
-    const halo = glowSpriteMesh('#b78cff', 13, 0.5);
-    halo.position.set(spot.x, groundHeight(spot.x, spot.z) + 3.4, spot.z);
-    grp.add(halo);
-    scene.add(grp);
-    return { ...spot, group: grp, taken: false, halo };
-  });
-
-  // the lander (your way back up)
-  const lander = new THREE.Group();
-  {
-    const bodyM = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 3, 4.6, 8), MAT.white);
-    bodyM.position.y = 3.6; bodyM.castShadow = true;
-    lander.add(bodyM);
-    for (let i = 0; i < 3; i++) {
-      const a = (i / 3) * Math.PI * 2;
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 4.4, 6), MAT.dark);
-      leg.position.set(Math.cos(a) * 2.6, 1.6, Math.sin(a) * 2.6);
-      leg.rotation.z = Math.cos(a) * 0.5; leg.rotation.x = -Math.sin(a) * 0.5;
-      lander.add(leg);
-    }
-    const lampM = glowSpriteMesh('#37c8ff', 6);
-    lampM.position.y = 6.6;
-    lander.add(lampM);
-  }
-  lander.position.set(10, groundHeight(10, 14), 14);
-  scene.add(lander);
-
-  // the beast: a star-whale calf grazing the crystal fields
-  const beast = new THREE.Group();
-  {
-    const hide = new THREE.MeshStandardMaterial({ color: 0x5e4a6e, roughness: 0.85 });
-    const bodyB = new THREE.Mesh(new THREE.CapsuleGeometry(2.2, 5.4, 4, 10), hide);
-    bodyB.rotation.z = Math.PI / 2; bodyB.position.y = 3.4; bodyB.castShadow = true;
-    beast.add(bodyB);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(1.7, 12, 10), hide);
-    head.position.set(4.6, 3.9, 0);
-    beast.add(head);
-    for (const [x, z] of [[-2.4, 1.4], [-2.4, -1.4], [2.2, 1.4], [2.2, -1.4]]) {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.3, 3.2, 6), hide);
-      leg.position.set(x, 1.6, z);
-      beast.add(leg);
-    }
-    for (let i = 0; i < 4; i++) {
-      const fin = new THREE.Mesh(new THREE.OctahedronGeometry(0.8), crystalMat);
-      fin.position.set(-1.6 + i * 1.1, 5.9, 0);
-      beast.add(fin);
-    }
-    const eye = glowSpriteMesh('#ffd9a0', 1.6);
-    eye.position.set(5.6, 4.3, 1.2);
-    beast.add(eye);
-  }
-  beast.position.set(-70, 0, -60);
-  scene.add(beast);
-
-  // the walker
-  const astro = buildAstronaut();
-  scene.add(astro);
-  const state = {
-    active: false,
-    pos: new THREE.Vector3(14, 0, 20),
-    yaw: 2.6, vy: 0, jetFuel: 100,
-    walkPhase: 0, crystals: 0,
-    beastScanned: false, beastAngle: 0,
-    camPos: new THREE.Vector3(20, 8, 34),
-  };
-  astro.position.copy(state.pos);
-
-  function reset() {
-    state.pos.set(14, groundHeight(14, 20), 20);
-    state.yaw = 2.6; state.vy = 0; state.jetFuel = 100;
-    for (const c of clusters) { c.taken = false; c.group.visible = true; }
-    state.crystals = 0;
-    state.beastScanned = false;
-  }
-
-  // input: {f,b,l,r,jet,interact} booleans; returns events via callbacks.
-  function update(dt, input, t) {
-    if (!state.active) return;
-    const speed = 11;
-    if (input.l) state.yaw += 2.3 * dt;
-    if (input.r) state.yaw -= 2.3 * dt;
-    let mf = 0;
-    if (input.f) mf += 1;
-    if (input.b) mf -= 0.55;
-    const moving = mf !== 0;
-    if (moving) {
-      state.pos.x += Math.sin(state.yaw) * speed * mf * dt;
-      state.pos.z += Math.cos(state.yaw) * speed * mf * dt;
-      state.walkPhase += dt * 8 * Math.abs(mf);
-    }
-    state.pos.x = Math.max(-190, Math.min(190, state.pos.x));
-    state.pos.z = Math.max(-190, Math.min(190, state.pos.z));
-    const gy = groundHeight(state.pos.x, state.pos.z);
-    if (input.jet && state.jetFuel > 0 && state.pos.y <= gy + 0.01) {
-      state.vy = 9; state.jetFuel = Math.max(0, state.jetFuel - 26 * dt);
-    } else if (!input.jet) {
-      state.jetFuel = Math.min(100, state.jetFuel + 12 * dt);
-    }
-    state.vy -= 22 * dt;
-    state.pos.y += state.vy * dt;
-    if (state.pos.y < gy) { state.pos.y = gy; state.vy = 0; }
-    astro.position.copy(state.pos);
-    astro.rotation.y = state.yaw;
-    const swing = moving && state.pos.y <= gy + 0.05 ? Math.sin(state.walkPhase) * 0.55 : 0;
-    astro.userData.armL.rotation.x = swing;
-    astro.userData.armR.rotation.x = -swing;
-    astro.userData.legL.rotation.x = -swing;
-    astro.userData.legR.rotation.x = swing;
-    astro.position.y += moving && state.pos.y <= gy + 0.05 ? Math.abs(Math.sin(state.walkPhase)) * 0.14 : 0;
-
-    // beast ambles a slow circuit of the fields
-    state.beastAngle += dt * 0.03;
-    const bx = Math.cos(state.beastAngle) * 74, bz = Math.sin(state.beastAngle) * 64 - 8;
-    beast.position.set(bx, groundHeight(bx, bz), bz);
-    beast.rotation.y = -state.beastAngle - Math.PI / 2 + Math.PI;
-    beast.position.y += Math.sin(t * 1.1) * 0.14;
-
-    // interactions
-    let hint = '';
-    for (const c of clusters) {
-      if (c.taken) continue;
-      const d = Math.hypot(state.pos.x - c.x, state.pos.z - c.z);
-      if (d < 6) {
-        hint = 'Press E to gather the resonance crystal';
-        if (input.interact) {
-          c.taken = true; c.group.visible = false;
-          state.crystals++;
-          if (events.onCrystal) events.onCrystal(state.crystals, c.quest);
+  if (core && !core.collected) {
+    const d = horizontalDist(Surface.pos, core.group.position);
+    if (d < T.collectRange + 4) {
+      events.onNearCore(core);
+      if (held('KeyE')) {
+        Surface.collectHold += dt;
+        if (Surface.collectHold > 0.8) {
+          Surface.collectHold = 0;
+          core.collected = true;
+          Surface.coresCollected += 1;
+          Surface.resonanceIndex += 1;
+          Sfx.collect();
+          events.onCrystalCollected(Surface.coresCollected);
+          if (Surface.coresCollected >= 3 && !Surface.storm.active) {
+            Surface.storm.active = true;
+            Surface.storm.timeLeft = T.stormEscapeSeconds;
+            events.onStormStart();
+          }
         }
-      }
+      } else Surface.collectHold = 0;
     }
-    const bd = beast.position.distanceTo(state.pos);
-    if (bd < 11 && !state.beastScanned) {
-      hint = hint || 'Press E to scan this creature';
-      if (input.interact) {
-        state.beastScanned = true;
-        if (events.onBeast) events.onBeast();
-      }
-    }
-    const ld = Math.hypot(state.pos.x - 10, state.pos.z - 14);
-    if (ld < 7) hint = 'Hold F to return to orbit';
-    state.hint = hint;
-    state.nearLander = ld < 7;
-
-    // third-person camera: behind the walker's facing, smoothed
-    const want = new THREE.Vector3(
-      state.pos.x - Math.sin(state.yaw) * 11,
-      state.pos.y + 5.2,
-      state.pos.z - Math.cos(state.yaw) * 11,
-    );
-    state.camPos.lerp(want, Math.min(1, dt * 4));
-    state.camPos.y = Math.max(state.camPos.y, groundHeight(state.camPos.x, state.camPos.z) + 2.2);
-    state.lookTarget = new THREE.Vector3(state.pos.x, state.pos.y + 2.1, state.pos.z);
-    return state;
   }
 
-  return { scene, state, clusters, beast, lander, astro, reset, update, groundHeight };
+  // Loose shards: walk close and press E.
+  for (const shard of parts.shards) {
+    if (shard.collected) continue;
+    shard.group.rotation.y += dt * 0.8;
+    if (horizontalDist(Surface.pos, shard.group.position) < T.collectRange && held('KeyE')) {
+      shard.collected = true;
+      shard.group.visible = false;
+      Sfx.collect();
+      events.onShardCollected(shard);
+    }
+  }
+
+  // Beasts amble in circles at home; a close pilot startles them off.
+  for (const beast of parts.beasts) {
+    const b = beast.group;
+    if (beast.state === 'amble') {
+      beast.angle += dt * 0.12;
+      const hx = beast.home.x + Math.cos(beast.angle) * 14;
+      const hz = beast.home.z + Math.sin(beast.angle) * 14;
+      b.position.x = hx; b.position.z = hz;
+      b.position.y = parts.heightAt(hx, hz);
+      b.rotation.y = -beast.angle;
+      const legSwing = Math.sin(Surface.time * 5 + beast.angle * 3) * 0.3;
+      b.userData.legs.forEach((l, i) => { l.rotation.x = i % 2 ? legSwing : -legSwing; });
+      if (horizontalDist(Surface.pos, b.position) < 10) { beast.state = 'flee'; beast.fleeTime = 2.4; Sfx.alarm(); }
+    } else {
+      beast.fleeTime -= dt;
+      const away = Math.atan2(b.position.x - Surface.pos.x, b.position.z - Surface.pos.z);
+      b.position.x += Math.sin(away) * 34 * dt;
+      b.position.z += Math.cos(away) * 34 * dt;
+      b.position.y = parts.heightAt(b.position.x, b.position.z);
+      b.rotation.y = away;
+      if (beast.fleeTime <= 0) { beast.state = 'amble'; beast.home.set(b.position.x, 0, b.position.z); }
+    }
+  }
+
+  // Storm: the escape clock.
+  if (Surface.storm.active) {
+    Surface.storm.timeLeft -= dt;
+    events.onStormTick(Surface.storm.timeLeft);
+    if (Surface.storm.timeLeft <= 0) {
+      // The storm catches the pilot at the lander doorstep regardless — it
+      // costs time and composure, never the run (demo-friendly failure).
+      Surface.storm.active = false;
+      Surface.storm.timeLeft = T.stormEscapeSeconds;
+      toast('The storm breaks over the field — Beacon hauls you up by winch, dignity unrecovered.', 4);
+      events.onStormCaught();
+    }
+  }
+
+  // Lander return: hold F at the lander once the cores are in (or any time
+  // to abort the landing and return to orbit).
+  const landerPos = parts.lander.position;
+  const nearLander = horizontalDist(Surface.pos, landerPos) < 11;
+  if (nearLander) {
+    const res = updateInteract(dt, true);
+    events.onNearLander(res.progress);
+    if (res.fired) events.onReturnToOrbit();
+  } else {
+    updateInteract(dt, false);
+  }
+}
+
+function horizontalDist(a, b) {
+  return Math.hypot(a.x - b.x, a.z - b.z);
 }
