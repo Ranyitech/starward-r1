@@ -1,4 +1,3 @@
-// beacon.js: guidance beacon — gold pillar, ring, orbiting diamond, edge marker. Pillar geometry is fixed; target scale sets ring radius + diamond height.
 
 import * as THREE from 'three';
 import { PALETTE } from './config.js';

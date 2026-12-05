@@ -1,4 +1,3 @@
-// world.js: builds the space scene and the Vesper surface; owns the World registry.
 
 import * as THREE from 'three';
 import { ANCHORS, PLANETS, PALETTE } from './config.js';
@@ -60,7 +59,8 @@ export function buildWorld(scene) {
   );
 
   for (const def of PLANETS) {
-    const group = buildPlanet({ kind: def.kind === 'twin' ? 'twin' : def.kind, radius: def.radius, seed: def.id.length * 13 + def.radius, clouds: def.kind === 'terra' });
+    const pkind = def.id === 'twin-prime' ? 'jupiter' : def.id === 'twin-second' ? 'saturn' : def.kind;
+    const group = buildPlanet({ kind: pkind, radius: def.radius, seed: def.id.length * 13 + def.radius, clouds: def.kind === 'terra' });
     group.position.copy(v3(def.position));
     space.add(group);
     const entry = { def, group, surveyedSurface: false, surveyedDeep: false };
@@ -127,7 +127,7 @@ function buildSurface(surface) {
   const heightAt = (x, z) => {
     const d = Math.hypot(x, z);
     let h = Math.sin(x * 0.045) * 2.2 + Math.cos(z * 0.05) * 2.0 + Math.sin((x + z) * 0.021) * 3.4;
-    h *= Math.min(1, d / 60); // flatten the play bowl near spawn
+    h *= Math.min(1, d / 60);
     if (d > 170) h += (d - 170) * 0.22;
     return h;
   };

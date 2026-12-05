@@ -1,4 +1,3 @@
-// combat.js: the Redjaw fight — destroy the core, disable engines/comms, negotiate with the truth, or escape. Negotiation needs the privately decoded black box + 6 fragments.
 
 import * as THREE from 'three';
 import { COMBAT_TUNING } from './config.js';

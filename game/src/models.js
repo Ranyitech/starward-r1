@@ -1,8 +1,7 @@
-// models.js: procedural 3D models from primitives, canvas materials and a shared greeble kit.
 
 import * as THREE from 'three';
 import { PALETTE } from './config.js';
-import { hullTexture, scarredHullTexture, stationTexture, stationEmissiveTexture, planetTexture, cloudTexture, glowTexture, suitTexture } from './textures.js';
+import { hullTexture, scarredHullTexture, stationTexture, stationEmissiveTexture, planetSurfaceTexture, saturnRingTexture, cloudTexture, glowTexture, suitTexture } from './textures.js';
 
 const std = (opts) => new THREE.MeshStandardMaterial(opts);
 const glowMat = (color, intensity = 2.2) => new THREE.MeshStandardMaterial({ color: 0x111111, emissive: color, emissiveIntensity: intensity, roughness: 0.4, metalness: 0.1 });
@@ -57,24 +56,40 @@ export function buildHeroShip() {
   const dark = std({ color: 0x33465e, roughness: 0.5, metalness: 0.7 });
   const glass = std({ color: 0x0e2233, roughness: 0.12, metalness: 0.9, emissive: 0x1c4d6e, emissiveIntensity: 0.7 });
 
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(2.1, 7.5, 8), hull);
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(2.1, 7.5, 16), hull);
   nose.rotation.x = Math.PI / 2; nose.position.z = 8.2; nose.scale.y = 1; nose.scale.x = 0.82;
-  const mid = cyl(2.15, 2.3, 7, hull, 0, 0, 2.4); mid.rotation.x = Math.PI / 2;
-  const aft = cyl(2.5, 2.2, 5.5, hull, 0, 0, -3.4); aft.rotation.x = Math.PI / 2;
+  const mid = cyl(2.15, 2.3, 7, hull, 0, 0, 2.4, 24); mid.rotation.x = Math.PI / 2;
+  const aft = cyl(2.5, 2.2, 5.5, hull, 0, 0, -3.4, 24); aft.rotation.x = Math.PI / 2;
   const spine = box(1.1, 0.8, 12, dark, 0, 2.2, 0.5);
+  const canopyFrame = box(1.95, 1.0, 3.7, dark, 0, 1.9, 5.15);
   const canopy = box(1.7, 0.9, 3.4, glass, 0, 1.95, 5.2);
-  ship.add(nose, mid, aft, spine, canopy);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.85, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), glass);
+  dome.position.set(0, 2.55, 0.6);
+  ship.add(nose, mid, aft, spine, canopyFrame, canopy, dome);
+  for (const sx of [-1, 1]) for (const zz of [6.8, -5.6]) ship.add(box(0.45, 0.45, 0.7, dark, sx * 2.35, 0.9, zz));
 
-  const wingGeo = new THREE.BoxGeometry(9.5, 0.35, 3.6);
   for (const side of [-1, 1]) {
-    const wing = new THREE.Mesh(wingGeo, hull);
-    wing.position.set(side * 5.6, -0.4, -2.2); wing.rotation.z = side * -0.06;
-    ship.add(wing);
-    const tip = box(0.5, 0.5, 3.4, glowMat(PALETTE.pirateOrange, 1.4), side * 10.2, -0.35, -2.2);
-    ship.add(tip);
-    const cannon = cyl(0.16, 0.2, 3.4, dark, side * 8.6, -0.4, 0.6); cannon.rotation.x = Math.PI / 2;
+    const root = box(5.4, 0.44, 4.5, hull, side * 3.6, -0.4, -1.9);
+    root.rotation.z = side * -0.05;
+    const midWing = box(4.8, 0.32, 3.5, hull, side * 7.9, -0.55, -2.5);
+    midWing.rotation.y = side * -0.1; midWing.rotation.z = side * -0.05;
+    const slat = box(4.4, 0.16, 0.7, dark, side * 7.7, -0.42, -0.85);
+    slat.rotation.y = side * -0.1;
+    const winglet = box(0.3, 1.7, 3.1, dark, side * 10.25, 0.25, -2.7);
+    winglet.rotation.z = side * -0.12;
+    const tip = box(0.36, 0.5, 3.0, glowMat(PALETTE.pirateOrange, 1.4), side * 10.25, -0.5, -2.7);
+    ship.add(root, midWing, slat, winglet, tip);
+    ship.add(box(1.7, 0.55, 2.3, dark, side * 3.2, 0.05, -2.6));
+    const tank = cyl(0.55, 0.55, 2.6, dark, side * 5.1, 0.1, -1.2, 12); tank.rotation.x = Math.PI / 2;
+    ship.add(tank);
+    const cannon = cyl(0.16, 0.2, 3.4, dark, side * 8.6, -0.55, 0.4); cannon.rotation.x = Math.PI / 2;
     ship.add(cannon);
     addGrille(ship, side * 3.4, 1.4, -3.4, 3);
+    const fin = box(0.3, 2.7, 3.1, hull, side * 2.55, 1.7, -5.1);
+    fin.rotation.z = side * -0.18; fin.rotation.x = -0.12;
+    const finTip = box(0.36, 0.4, 2.6, glowMat(PALETTE.pirateOrange, 1.2), side * 2.85, 3.0, -5.3);
+    finTip.rotation.z = side * -0.18; finTip.rotation.x = -0.12;
+    ship.add(fin, finTip);
   }
   addAntenna(ship, 0.8, 2.4, -1.5, 4.5);
   addPipeRun(ship, [[-1.8, 1.2, 3.5], [-2.3, 0.6, 0], [-1.8, 1.0, -3.5]]);
@@ -85,14 +100,17 @@ export function buildHeroShip() {
 
   const engines = [];
   for (const side of [-1, 1]) {
-    const nozzle = cyl(1.05, 1.3, 1.8, dark, side * 1.55, 0, -6.6); nozzle.rotation.x = Math.PI / 2;
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(0.95, 16), glowMat(PALETTE.thrustBlue, 3.2));
+    const nozzle = cyl(1.05, 1.3, 1.8, dark, side * 1.55, 0, -6.6, 24); nozzle.rotation.x = Math.PI / 2;
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(1.3, 0.16, 8, 24), dark);
+    rim.position.set(side * 1.55, 0, -7.5);
+    const innerBell = cyl(0.55, 0.9, 1.1, dark, side * 1.55, 0, -7.0, 18); innerBell.rotation.x = Math.PI / 2;
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(0.95, 20), glowMat(PALETTE.thrustBlue, 3.2));
     disc.position.set(side * 1.55, 0, -7.45); disc.rotation.y = Math.PI;
-    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.85, 7, 12, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0x4d9fff, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.85, 7, 16, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0x4d9fff, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
     flame.rotation.x = -Math.PI / 2; flame.position.set(side * 1.55, 0, -11);
-    const halo = glowSprite(0x2f7bff, 7, 0.75); halo.position.set(side * 1.55, 0, -8);
-    ship.add(nozzle, disc, flame, halo);
+    const halo = glowSprite(0x2f7bff, 5.5, 0.6); halo.position.set(side * 1.55, 0, -8);
+    ship.add(nozzle, rim, innerBell, disc, flame, halo);
     engines.push({ flame, halo, disc });
   }
   const shield = new THREE.Mesh(new THREE.SphereGeometry(10.5, 24, 16),
@@ -111,10 +129,10 @@ function buildRingStation({ ringRadius, ringTube, towerHeight, spires = 0, seed 
   const dark = std({ color: 0x3a4c63, roughness: 0.55, metalness: 0.7 });
 
   const rings = [];
-  const mainRing = new THREE.Mesh(new THREE.TorusGeometry(ringRadius, ringTube, 12, 64), ringMat);
+  const mainRing = new THREE.Mesh(new THREE.TorusGeometry(ringRadius, ringTube, 16, 72), ringMat);
   mainRing.rotation.x = Math.PI / 2;
   st.add(mainRing); rings.push(mainRing);
-  const innerRing = new THREE.Mesh(new THREE.TorusGeometry(ringRadius * 0.62, ringTube * 0.55, 10, 48), ringMat);
+  const innerRing = new THREE.Mesh(new THREE.TorusGeometry(ringRadius * 0.62, ringTube * 0.55, 12, 56), ringMat);
   innerRing.rotation.x = Math.PI / 2; innerRing.position.y = ringTube * 1.4;
   st.add(innerRing); rings.push(innerRing);
 
@@ -186,12 +204,23 @@ export function buildFlagship() {
   const rib = std({ color: 0x6e5a4a, roughness: 0.5, metalness: 0.8 });
 
   const hullMain = box(26, 13, 74, scar, 0, 0, 0);
-  const bow = new THREE.Mesh(new THREE.ConeGeometry(9.5, 26, 6), scar);
+  const bow = new THREE.Mesh(new THREE.ConeGeometry(9.5, 26, 10), scar);
   bow.rotation.x = Math.PI / 2; bow.rotation.y = Math.PI / 6; bow.position.z = 49; bow.scale.set(1.35, 1, 0.72);
   const stern = box(30, 16, 16, dark, 0, 1, -42);
   fs.add(hullMain, bow, stern);
   fs.add(box(10, 7, 20, scar, -8, 9, -6));
   fs.add(box(6, 4, 12, dark, 9, 8.5, 14));
+  fs.add(box(16, 5, 44, scar, 0, 9, -2));
+  fs.add(box(3.2, 6, 52, dark, -14.6, -0.5, -2));
+  fs.add(box(3.2, 6, 52, dark, 14.6, -0.5, -2));
+  fs.add(box(4, 6, 30, dark, 0, -9.5, 6));
+  const winWarm = glowMat(0xffc37a, 1.7);
+  const winCyan = glowMat(0x9fe8ff, 1.5);
+  for (const sx of [-1, 1]) {
+    for (let i = 0; i < 9; i++) fs.add(box(0.18, 0.55, 1.15, i % 3 === 2 ? winCyan : winWarm, sx * 13.12, 2.4, -28 + i * 7));
+    for (let i = 0; i < 5; i++) fs.add(box(0.18, 0.5, 1.0, winWarm, sx * 8.12, 10.2, -18 + i * 8));
+    addLightStrip(fs, sx * 16.3, -3.4, -2, 30, 0xff5a2a).rotation.y = Math.PI / 2;
+  }
   for (let i = 0; i < 7; i++) fs.add(box(4 + i, 0.4, 5, rib, -10 + i * 3.2, 6.8, -22 + i * 4));
   const breach = new THREE.Group();
   for (let i = 0; i < 5; i++) {
@@ -200,7 +229,7 @@ export function buildFlagship() {
     breach.add(ribMesh);
   }
   addPipeRun(breach, [[0, -3, -9], [1.5, -1, -2], [0, -3, 6]], 0.5, 0xb0563a);
-  breach.position.set(-13.5, 0, 4);
+  breach.position.set(-16.6, 0, 4);
   fs.add(breach);
   const turrets = [];
   const turretAt = (x, y, z) => {
@@ -211,7 +240,7 @@ export function buildFlagship() {
     t.add(base, b1, b2); t.position.set(x, y, z);
     fs.add(t); turrets.push(t);
   };
-  turretAt(0, 7.4, 26); turretAt(-7, 7.4, 2); turretAt(7, 12.6, -6); turretAt(-6, -7.4, 10); turretAt(6, -7.4, -18);
+  turretAt(0, 7.4, 26); turretAt(-10.5, 7.4, 2); turretAt(7, 12.6, -6); turretAt(-6, -7.4, 10); turretAt(6, -7.4, -18);
   const core = new THREE.Group();
   const coreBall = new THREE.Mesh(new THREE.SphereGeometry(4.6, 20, 14), glowMat(0xff5a2a, 3.4));
   const cageA = new THREE.Mesh(new THREE.TorusGeometry(6.4, 0.5, 8, 24), rib);
@@ -223,10 +252,12 @@ export function buildFlagship() {
   fs.add(core);
   const engines = new THREE.Group();
   for (const dx of [-9, 0, 9]) {
-    const nozzle = cyl(2.6, 3.4, 5, dark, dx, 1, -52); nozzle.rotation.x = Math.PI / 2;
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(2.4, 14), glowMat(0xff8a3a, 2.8));
+    const nozzle = cyl(2.6, 3.4, 5, dark, dx, 1, -52, 20); nozzle.rotation.x = Math.PI / 2;
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(3.35, 0.35, 8, 20), dark);
+    rim.position.set(dx, 1, -54.6);
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(2.4, 18), glowMat(0xff8a3a, 2.8));
     disc.position.set(dx, 1, -54.6); disc.rotation.y = Math.PI;
-    engines.add(nozzle, disc);
+    engines.add(nozzle, rim, disc);
   }
   fs.add(engines);
   const comms = new THREE.Group();
@@ -246,11 +277,14 @@ export function buildFighter() {
   const f = new THREE.Group();
   const paint = std({ color: 0x8e2f22, roughness: 0.5, metalness: 0.5 });
   const dark = std({ color: 0x33262a, roughness: 0.55, metalness: 0.65 });
-  const body = new THREE.Mesh(new THREE.ConeGeometry(1.5, 7, 6), paint);
+  const body = new THREE.Mesh(new THREE.ConeGeometry(1.5, 7, 10), paint);
   body.rotation.x = Math.PI / 2; body.position.z = 1;
   const tail = box(1.8, 1.4, 3.4, dark, 0, 0, -2.6);
   const wingL = box(6.4, 0.22, 2.2, paint, -3.4, -0.2, -1.8);
   const wingR = box(6.4, 0.22, 2.2, paint, 3.4, -0.2, -1.8);
+  const canL = box(2.2, 0.16, 1.1, paint, -1.9, -0.1, 2.2);
+  const canR = box(2.2, 0.16, 1.1, paint, 1.9, -0.1, 2.2);
+  f.add(canL, canR);
   const glow = glowSprite(0xff4d4d, 5.5, 0.85); glow.position.z = -4.6;
   const gunL = cyl(0.1, 0.1, 2.6, dark, -5.8, -0.2, 0.4); gunL.rotation.x = Math.PI / 2;
   const gunR = cyl(0.1, 0.1, 2.6, dark, 5.8, -0.2, 0.4); gunR.rotation.x = Math.PI / 2;
@@ -275,6 +309,9 @@ export function buildAstronaut() {
     std({ color: 0xd88f2a, roughness: 0.08, metalness: 1.0, emissive: 0x5a3405, emissiveIntensity: 0.5 }));
   visor.position.y = 2.62;
   const lamp = glowSprite(0xcfe8ff, 1.6, 0.8); lamp.position.set(0.4, 2.75, 0.4);
+  const chestUnit = box(0.72, 0.52, 0.2, dark, 0, 1.42, 0.4);
+  const chestScreen = box(0.42, 0.3, 0.06, glowMat(0x37c8ff, 1.8), -0.08, 1.45, 0.52);
+  a.add(chestUnit, chestScreen);
   const chestLightA = box(0.16, 0.16, 0.06, glowMat(0x37c8ff, 2.4), -0.25, 1.85, 0.37);
   const chestLightB = box(0.16, 0.16, 0.06, glowMat(0x9fe8b0, 2.0), 0.05, 1.85, 0.37);
   const chestLightC = box(0.16, 0.16, 0.06, glowMat(0xffd98a, 1.6), 0.35, 1.85, 0.37);
@@ -357,11 +394,16 @@ export function buildWreck() {
   const w = new THREE.Group();
   const hull = std({ map: hullTexture('FARWATCH', '#8fa4bb'), roughness: 0.6, metalness: 0.5 });
   const dark = std({ color: 0x39485c, roughness: 0.6, metalness: 0.6 });
-  const main = cyl(9, 10, 62, hull, 0, 0, 0); main.rotation.x = Math.PI / 2;
+  const main = cyl(9, 10, 62, hull, 0, 0, 0, 24); main.rotation.x = Math.PI / 2;
   const bridge = box(12, 8, 14, hull, 0, 4, 34);
   const engineBlock = box(16, 10, 12, dark, 0, 0, -34);
   w.add(main, bridge, engineBlock);
-  const cut = new THREE.Mesh(new THREE.CircleGeometry(9.6, 24), std({ color: 0x141c26, roughness: 0.9, metalness: 0.3, emissive: 0xff8a3a, emissiveIntensity: 0.25 }));
+  const snapRing = new THREE.Mesh(new THREE.TorusGeometry(10.4, 0.8, 8, 24, Math.PI * 1.35), dark);
+  snapRing.position.z = -6; snapRing.rotation.z = 0.7;
+  const gash = box(7, 3.5, 0.5, std({ color: 0x1a1210, roughness: 0.9, metalness: 0.3, emissive: 0xff8a3a, emissiveIntensity: 0.35 }), 6.5, 5.5, 8);
+  gash.rotation.z = 0.5; gash.rotation.y = 0.35;
+  w.add(snapRing, gash);
+  const cut = new THREE.Mesh(new THREE.CircleGeometry(9.6, 24), std({ color: 0x141c26, roughness: 0.9, metalness: 0.3, emissive: 0xff8a3a, emissiveIntensity: 0.45 }));
   cut.position.z = -40.2; cut.rotation.y = Math.PI;
   w.add(cut);
   for (let i = 0; i < 6; i++) {
@@ -373,9 +415,9 @@ export function buildWreck() {
   addAntenna(w, 4, 8, 28, 12);
   const debris = new THREE.Group();
   const shardGeo = new THREE.ConeGeometry(3, 9, 4);
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 20; i++) {
     const isDoor = i % 4 === 0;
-    const piece = isDoor ? box(5, 7, 0.5, dark) : new THREE.Mesh(shardGeo, hull);
+    const piece = isDoor ? box(5, 7, 0.5, dark) : (i % 5 === 3 ? box(8, 5, 0.6, hull) : new THREE.Mesh(shardGeo, hull));
     const ang = i * 2.4, rad = 42 + (i % 5) * 17;
     piece.position.set(Math.cos(ang) * rad, Math.sin(ang * 1.3) * 26, Math.sin(ang) * rad - 10);
     piece.rotation.set(i * 0.7, i * 1.1, i * 0.3);
@@ -412,9 +454,18 @@ export function buildEscapePod() {
 
 export function buildPlanet({ kind, radius, seed = 7, clouds = false }) {
   const g = new THREE.Group();
-  const surf = new THREE.Mesh(new THREE.SphereGeometry(radius, 40, 26), std({ map: planetTexture(kind, seed), roughness: 0.85, metalness: 0.05 }));
+  const surf = new THREE.Mesh(new THREE.SphereGeometry(radius, 40, 26), std({ map: planetSurfaceTexture(kind, seed), roughness: 0.85, metalness: 0.05 }));
   g.add(surf);
-  const atmoColor = { terra: 0x4da6ff, ice: 0x9fd4ff, lava: 0xff7a3a, mist: 0xa8c8c0, crystal: 0xb78cff, ember: 0xffa04d, scarred: 0xd8a06a, silent: 0xaab4c8, twin: 0x6fd8b0 }[kind] || 0x4da6ff;
+  if (kind === 'saturn') {
+    const inner = radius * 1.35, outer = radius * 2.25;
+    const ringGeo = new THREE.RingGeometry(inner, outer, 72, 1);
+    const rp = ringGeo.attributes.position, ruv = ringGeo.attributes.uv, rv = new THREE.Vector3();
+    for (let i = 0; i < rp.count; i++) { rv.fromBufferAttribute(rp, i); ruv.setXY(i, (rv.length() - inner) / (outer - inner), 1); }
+    const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ map: saturnRingTexture(), transparent: true, side: THREE.DoubleSide, depthWrite: false }));
+    ring.rotation.x = -Math.PI / 2 + 0.32; ring.rotation.y = 0.15;
+    g.add(ring);
+  }
+  const atmoColor = { terra: 0x4da6ff, ice: 0xd8c8a8, lava: 0xe8a83a, mist: 0x9fd4e8, crystal: 0x5a7aff, ember: 0xffa04d, scarred: 0xd8a06a, silent: 0x8a8f98, twin: 0x6fd8b0, jupiter: 0xd8b088, saturn: 0xe8d8a8 }[kind] || 0x4da6ff;
   const atmo = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.045, 40, 26),
     new THREE.MeshBasicMaterial({ map: glowTexture(), color: atmoColor, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.BackSide }));
   g.add(atmo);
@@ -489,7 +540,7 @@ export function buildCrystalCluster(scale = 1) {
   const shards = [];
   const defs = [[0, 0, 0, 7.5, 0], [-1.8, 0, 0.8, 4.6, 0.35], [1.7, 0, -0.6, 5.4, -0.3], [0.6, 0, 1.9, 3.4, 0.2]];
   for (const [x, y, z, hgt, tilt] of defs) {
-    const shard = new THREE.Mesh(new THREE.ConeGeometry(1.05, hgt, 6), mat);
+    const shard = new THREE.Mesh(new THREE.ConeGeometry(1.05, hgt, 8), mat);
     shard.position.set(x, hgt / 2, z);
     shard.rotation.z = tilt;
     shard.castShadow = true;

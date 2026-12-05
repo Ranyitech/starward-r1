@@ -1,4 +1,3 @@
-// surface.js: Vesper on foot — crystal order puzzle, beasts, storm. Camera always looks north (-Z) from south-above the astronaut.
 
 import * as THREE from 'three';
 import { SURFACE_TUNING } from './config.js';

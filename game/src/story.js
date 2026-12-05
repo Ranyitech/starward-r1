@@ -1,4 +1,3 @@
-// story.js: the five-act script as data — dialogue, the 17 fragments, refits, speakers.
 
 export const SPEAKERS = {
   clara: { name: 'Clara Hale', color: '#7ad7ff' },

@@ -1,10 +1,9 @@
-// render.js: WebGPURenderer, WebGL2 fallback, PMREM nebula env, RenderPipeline + bloom. Fatal device loss at the title reloads with WebGL2 forced.
 
 import * as THREE from 'three';
 import { RenderPipeline } from 'three/webgpu';
 import { pass } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
-import { nebulaTexture, glowTexture } from './textures.js';
+import { nebulaTexture, starfieldTexture } from './textures.js';
 import { PALETTE } from './config.js';
 
 export const RenderState = {
@@ -82,34 +81,13 @@ export function renderFrame(scene, camera) {
 
 export function buildSkybox() {
   const sky = new THREE.Group();
-  const starCount = 2600;
-  const positions = new Float32Array(starCount * 3);
-  const colors = new Float32Array(starCount * 3);
+  const dome = new THREE.Mesh(
+    new THREE.SphereGeometry(14800, 40, 24),
+    new THREE.MeshBasicMaterial({ map: starfieldTexture(), side: THREE.BackSide, fog: false, depthWrite: false })
+  );
+  sky.add(dome);
   let s = 987654;
   const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
-  const palette = [[1, 1, 1], [0.72, 0.85, 1], [1, 0.9, 0.75], [0.65, 0.95, 1]];
-  for (let i = 0; i < starCount; i++) {
-    const v = new THREE.Vector3(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1).normalize().multiplyScalar(15000);
-    positions.set([v.x, v.y, v.z], i * 3);
-    const c = palette[(rnd() * palette.length) | 0];
-    const b = 0.45 + rnd() * 0.55;
-    colors.set([c[0] * b, c[1] * b, c[2] * b], i * 3);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  const stars = new THREE.Points(geo, new THREE.PointsMaterial({ size: 15, sizeAttenuation: true, vertexColors: true, map: glowTexture(), transparent: true, opacity: 0.95, depthWrite: false, fog: false }));
-  sky.add(stars);
-  const nebCols = [['#16355e', '#3d2a6e'], ['#0e4d5f', '#274a7d'], ['#4d2a55', '#1c4d8f'], ['#5f3a16', '#274a7d']];
-  for (let i = 0; i < 14; i++) {
-    const [a, b] = nebCols[i % nebCols.length];
-    const mat = new THREE.SpriteMaterial({ map: nebulaTexture(a, b, 71 + i * 13), transparent: true, opacity: 0.34, depthWrite: false, fog: false });
-    const spr = new THREE.Sprite(mat);
-    const dir = new THREE.Vector3(rnd() * 2 - 1, (rnd() * 2 - 1) * 0.6, rnd() * 2 - 1).normalize();
-    spr.position.copy(dir.multiplyScalar(13500));
-    spr.scale.setScalar(5200 + rnd() * 4200);
-    sky.add(spr);
-  }
   const dustGeo = new THREE.BufferGeometry();
   const dustCount = 900;
   const dustPos = new Float32Array(dustCount * 3);
@@ -119,7 +97,7 @@ export function buildSkybox() {
   dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
   const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({ size: 3.2, color: 0x8fb8dd, transparent: true, opacity: 0.5, depthWrite: false, fog: false }));
   sky.add(dust);
-  sky.userData = { stars, dust };
+  sky.userData = { stars: dome, dust };
   return sky;
 }
 

@@ -1,4 +1,3 @@
-// audio.js: synthesized SFX and the lullaby motif (WebAudio, no assets).
 
 const LULLABY = [392.0, 440.0, 523.25, 440.0, 392.0, 329.63, 293.66, 329.63];
 

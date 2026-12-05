@@ -1,0 +1,4 @@
+Texture credits
+- Planet surface maps (Mercury, Venus surface + atmosphere, Earth, Mars, Jupiter, Saturn and its ring, Uranus, Neptune) and the Milky Way starfield: Solar System Scope (https://www.solarsystemscope.com/textures/), licensed CC BY 4.0, created from NASA imagery.
+- Pluto map: NASA New Horizons data, via the threex.planets project.
+All other visuals in this game are procedural (canvas-generated) or modeled in code.

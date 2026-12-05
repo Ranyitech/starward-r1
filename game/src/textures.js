@@ -1,4 +1,3 @@
-// textures.js: procedural canvas textures — skins, planets, nebula, ground, suit.
 
 import * as THREE from 'three';
 
@@ -20,47 +19,72 @@ function seeded(seed) {
 }
 
 export function hullTexture(registry = 'SV-KESTREL', accent = '#ff7a2a') {
-  return canvasTexture(512, 256, (ctx, w, h) => {
+  return canvasTexture(1024, 512, (ctx, w, h) => {
     const rnd = seeded(11);
-    ctx.fillStyle = '#cfdce8'; ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 46; i++) {
-      ctx.fillStyle = `rgba(${120 + rnd() * 60 | 0},${140 + rnd() * 50 | 0},${165 + rnd() * 45 | 0},0.20)`;
-      ctx.fillRect(rnd() * w, rnd() * h, 20 + rnd() * 90, 12 + rnd() * 40);
+    ctx.fillStyle = '#ccd9e6'; ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 60; i++) {
+      ctx.fillStyle = `rgba(${120 + rnd() * 60 | 0},${140 + rnd() * 50 | 0},${165 + rnd() * 45 | 0},0.16)`;
+      ctx.fillRect(rnd() * w, rnd() * h, 40 + rnd() * 160, 24 + rnd() * 80);
     }
-    ctx.strokeStyle = 'rgba(40,58,78,0.55)'; ctx.lineWidth = 2;
-    for (let x = 0; x <= w; x += 64) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
-    for (let y = 0; y <= h; y += 52) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
-    ctx.fillStyle = 'rgba(30,44,62,0.8)';
-    for (let x = 8; x < w; x += 16) for (let y = 8; y < h; y += 52) { ctx.beginPath(); ctx.arc(x, y, 1.6, 0, 7); ctx.fill(); }
-    ctx.fillStyle = accent; ctx.fillRect(0, h - 42, w, 16);
-    ctx.fillStyle = '#22344a'; ctx.font = 'bold 30px system-ui, sans-serif';
-    ctx.fillText(registry, 26, 52);
-    ctx.font = '16px system-ui, sans-serif'; ctx.fillStyle = 'rgba(34,52,74,0.75)';
-    ctx.fillText('UNION SURVEY', 28, 78);
+    for (let i = 0; i < 26; i++) {
+      const px = (rnd() * 8 | 0) * 128, py = (rnd() * 4 | 0) * 128;
+      ctx.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,0.10)' : 'rgba(52,72,96,0.13)';
+      ctx.fillRect(px, py, 128, 128);
+    }
+    ctx.strokeStyle = 'rgba(40,58,78,0.62)'; ctx.lineWidth = 3;
+    for (let x = 0; x <= w; x += 128) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+    for (let y = 0; y <= h; y += 128) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+    ctx.strokeStyle = 'rgba(40,58,78,0.32)'; ctx.lineWidth = 1.5;
+    for (let x = 64; x < w; x += 128) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+    for (let y = 64; y < h; y += 128) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+    ctx.fillStyle = 'rgba(30,44,62,0.7)';
+    for (let y = 128; y < h; y += 128) for (let x = 12; x < w; x += 24) { ctx.beginPath(); ctx.arc(x, y - 7, 2, 0, 7); ctx.fill(); }
+    ctx.fillStyle = accent; ctx.fillRect(0, h - 84, w, 30);
+    ctx.save(); ctx.beginPath(); ctx.rect(768, h - 150, 180, 40); ctx.clip();
+    for (let x = 750; x < 980; x += 24) { ctx.fillStyle = (x / 24) % 2 ? '#22344a' : '#e8b13a'; ctx.beginPath(); ctx.moveTo(x, h - 110); ctx.lineTo(x + 12, h - 150); ctx.lineTo(x + 24, h - 150); ctx.lineTo(x + 12, h - 110); ctx.fill(); }
+    ctx.restore();
+    ctx.fillStyle = '#22344a'; ctx.font = 'bold 54px system-ui, sans-serif';
+    ctx.fillText(registry, 44, 92);
+    ctx.font = '27px system-ui, sans-serif'; ctx.fillStyle = 'rgba(34,52,74,0.78)';
+    ctx.fillText('UNION SURVEY', 46, 132);
+    ctx.font = 'bold 22px system-ui, sans-serif'; ctx.fillStyle = 'rgba(34,52,74,0.6)';
+    ctx.fillText('NO STEP', 560, 300);
+    ctx.fillText('RESCUE →', 120, 420);
+    ctx.font = 'bold 64px system-ui, sans-serif'; ctx.fillStyle = 'rgba(34,52,74,0.35)';
+    ctx.fillText('07', 880, 240);
   }, { repeat: [1, 1] });
 }
 
 export function scarredHullTexture() {
-  return canvasTexture(512, 256, (ctx, w, h) => {
+  return canvasTexture(1024, 512, (ctx, w, h) => {
     const rnd = seeded(47);
-    ctx.fillStyle = '#4a3a38'; ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 60; i++) {
-      ctx.fillStyle = `rgba(${60 + rnd() * 50 | 0},${40 + rnd() * 30 | 0},${34 + rnd() * 24 | 0},0.5)`;
-      ctx.fillRect(rnd() * w, rnd() * h, 14 + rnd() * 80, 10 + rnd() * 36);
+    ctx.fillStyle = '#58443d'; ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 80; i++) {
+      ctx.fillStyle = `rgba(${70 + rnd() * 55 | 0},${48 + rnd() * 34 | 0},${40 + rnd() * 26 | 0},0.5)`;
+      ctx.fillRect(rnd() * w, rnd() * h, 28 + rnd() * 150, 20 + rnd() * 70);
     }
     for (let i = 0; i < 22; i++) {
-      const x = rnd() * w, y = rnd() * h, r = 8 + rnd() * 30;
+      const x = rnd() * w, y = rnd() * h, r = 16 + rnd() * 56;
       const g = ctx.createRadialGradient(x, y, 1, x, y, r);
       g.addColorStop(0, 'rgba(8,6,6,0.85)'); g.addColorStop(1, 'rgba(8,6,6,0)');
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
     }
-    ctx.strokeStyle = 'rgba(16,12,12,0.7)'; ctx.lineWidth = 2;
-    for (let x = 0; x <= w; x += 52) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
-    ctx.fillStyle = 'rgba(230,220,205,0.35)'; ctx.font = 'bold 26px system-ui, sans-serif';
-    ctx.fillText('FARWATCH', 30, 50);
-    ctx.fillStyle = '#c33d21'; ctx.fillRect(24, 58, 210, 10); // painted over
-    ctx.fillStyle = '#ff5a2a'; ctx.font = 'bold 34px system-ui, sans-serif';
-    ctx.fillText('REDJAW', 300, 220);
+    ctx.strokeStyle = 'rgba(16,12,12,0.7)'; ctx.lineWidth = 3;
+    for (let x = 0; x <= w; x += 104) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+    for (let y = 0; y <= h; y += 104) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+    ctx.fillStyle = 'rgba(140,120,105,0.35)'; ctx.fillRect(0, 300, w, 46);
+    ctx.strokeStyle = 'rgba(20,14,14,0.8)'; ctx.strokeRect(0, 300, w, 46);
+    for (let x = 40; x < w - 30; x += 62) {
+      ctx.fillStyle = rnd() < 0.3 ? 'rgba(20,16,14,0.9)' : 'rgba(255,196,120,0.5)';
+      ctx.fillRect(x, 190, 26, 9);
+    }
+    ctx.fillStyle = 'rgba(230,220,205,0.4)'; ctx.font = 'bold 48px system-ui, sans-serif';
+    ctx.fillText('FARWATCH', 56, 92);
+    ctx.fillStyle = '#c33d21'; ctx.fillRect(48, 106, 400, 18); // painted over
+    ctx.fillStyle = 'rgba(230,220,205,0.28)'; ctx.font = 'bold 110px system-ui, sans-serif';
+    ctx.fillText('17', 830, 470);
+    ctx.fillStyle = '#ff5a2a'; ctx.font = 'bold 62px system-ui, sans-serif';
+    ctx.fillText('REDJAW', 560, 420);
   });
 }
 
@@ -182,6 +206,65 @@ export function planetTexture(kind, seed = 7) {
   return canvasTexture(512, 256, (ctx, w, h) => painter(ctx, w, h, seeded(seed)));
 }
 
+const photoLoader = new THREE.TextureLoader();
+export function photoSwap(tex, url) {
+  photoLoader.load(url, (loaded) => { tex.image = loaded.image; tex.needsUpdate = true; }, undefined, () => {});
+  return tex;
+}
+
+const PLANET_PHOTOS = { terra: 'earth', ice: 'pluto', scarred: 'mars', lava: 'venus_surface', mist: 'uranus', silent: 'mercury', twin: 'jupiter', jupiter: 'jupiter', saturn: 'saturn', ember: 'venus_atmosphere', crystal: 'neptune' };
+
+export function planetSurfaceTexture(kind, seed = 7) {
+  const fallbackKind = (kind === 'jupiter' || kind === 'saturn') ? 'twin' : kind;
+  const tex = planetTexture(fallbackKind, seed);
+  tex.wrapS = THREE.RepeatWrapping;
+  const name = PLANET_PHOTOS[kind];
+  if (name) photoSwap(tex, `assets/${name}.jpg`);
+  return tex;
+}
+
+export function saturnRingTexture() {
+  const tex = canvasTexture(1024, 64, (ctx, w, h) => {
+    const rnd = seeded(19);
+    for (let x = 0; x < w; x++) {
+      const t = x / w;
+      const a = t < 0.12 ? (t / 0.12) * 0.25 : 0.35 + 0.5 * Math.abs(Math.sin(t * 22 + rnd() * 0.4));
+      ctx.fillStyle = `rgba(216,200,168,${Math.min(a, 0.85)})`;
+      ctx.fillRect(x, 0, 1, h);
+    }
+  });
+  return photoSwap(tex, 'assets/saturn_ring.png');
+}
+
+export function starfieldTexture() {
+  const tex = canvasTexture(2048, 1024, (ctx, w, h) => {
+    const rnd = seeded(1234);
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, '#040814'); g.addColorStop(0.5, '#060d1f'); g.addColorStop(1, '#03060f');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    ctx.save(); ctx.translate(w / 2, h / 2); ctx.rotate(-0.42); ctx.translate(-w / 2, -h / 2);
+    for (let i = 0; i < 130; i++) {
+      const x = rnd() * w * 1.4 - w * 0.2, y = h * 0.5 + (rnd() - 0.5) * 190;
+      const r = 30 + rnd() * 130;
+      const gr = ctx.createRadialGradient(x, y, 1, x, y, r);
+      gr.addColorStop(0, rnd() < 0.4 ? 'rgba(190,170,150,0.05)' : 'rgba(140,170,220,0.05)');
+      gr.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    }
+    ctx.restore();
+    for (let i = 0; i < 2800; i++) {
+      const x = rnd() * w, y = rnd() * h;
+      const b = 0.25 + rnd() * 0.75;
+      const warm = rnd();
+      ctx.fillStyle = warm < 0.62 ? `rgba(255,255,255,${b})` : (warm < 0.82 ? `rgba(170,200,255,${b})` : `rgba(255,225,180,${b})`);
+      const s = rnd() < 0.92 ? 1.3 : 2.4;
+      ctx.fillRect(x, y, s, s);
+    }
+  });
+  tex.wrapS = THREE.RepeatWrapping;
+  return photoSwap(tex, 'assets/stars.jpg');
+}
+
 export function cloudTexture(seed = 31) {
   return canvasTexture(512, 256, (ctx, w, h) => {
     const rnd = seeded(seed);
@@ -243,5 +326,11 @@ export function suitTexture() {
     for (let i = 0; i < 26; i++) { ctx.fillStyle = 'rgba(150,165,185,0.25)'; ctx.fillRect(rnd() * w, rnd() * h, 8 + rnd() * 30, 5 + rnd() * 14); }
     ctx.fillStyle = '#ff7a2a'; ctx.fillRect(0, 96, w, 18);
     ctx.fillStyle = '#22344a'; ctx.font = 'bold 20px system-ui, sans-serif'; ctx.fillText('C. HALE', 18, 66);
+    ctx.fillStyle = 'rgba(38,52,72,0.9)'; ctx.fillRect(86, 128, 84, 62);
+    ctx.fillStyle = 'rgba(120,220,255,0.85)'; ctx.fillRect(96, 138, 30, 20);
+    ctx.fillStyle = 'rgba(255,200,90,0.9)'; ctx.fillRect(134, 138, 12, 12);
+    ctx.fillStyle = 'rgba(160,240,170,0.9)'; ctx.fillRect(134, 156, 12, 12);
+    ctx.fillStyle = 'rgba(255,122,42,0.9)'; ctx.beginPath(); ctx.arc(216, 150, 17, 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.font = 'bold 15px system-ui, sans-serif'; ctx.fillText('V', 211, 156);
   });
 }

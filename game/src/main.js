@@ -1,4 +1,3 @@
-// main.js: state, quest chain, docking, trade, refits, scoring, render loop, __starward hooks.
 
 import * as THREE from 'three';
 import { ANCHORS, PLANETS, PALETTE, INTERACT, COMBAT_TUNING, ACT_MOODS, SCORING } from './config.js';

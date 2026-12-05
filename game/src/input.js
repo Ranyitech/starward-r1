@@ -1,4 +1,3 @@
-// input.js: frame-polled keys. F actions: hold-to-trigger, latch + cooldown (INTERACT). E scanning accrues while held.
 
 import { INTERACT } from './config.js';
 

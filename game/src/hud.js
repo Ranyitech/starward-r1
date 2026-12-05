@@ -1,4 +1,3 @@
-// hud.js: HUD, discovery log, dialogue runner. Contract: clear the playing flag and hide the line BEFORE completion callbacks — chained scripts start inside callbacks and deadlock otherwise.
 
 import { SPEAKERS } from './story.js';
 import { Sfx } from './audio.js';

@@ -1,4 +1,3 @@
-// config.js: anchors, planet table, palette, tuning.
 
 export const GAME_TITLE = 'STARWARD';
 export const GAME_SUBTITLE = 'Echoes of the Farwatch Gate';
