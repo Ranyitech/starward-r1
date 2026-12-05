@@ -1,7 +1,4 @@
-// textures.js: every texture in the game is painted procedurally on a canvas
-// at boot — panel lines and rivets for hulls, lit windows for stations,
-// banded gas giants, cratered ice, lava cracks, nebula wisps and glow sprites.
-// No image files are loaded; the game stays fully offline.
+// textures.js: procedural canvas textures — skins, planets, nebula, ground, suit.
 
 import * as THREE from 'three';
 
@@ -17,14 +14,11 @@ function canvasTexture(width, height, painter, options = {}) {
   return tex;
 }
 
-// Deterministic pseudo-random helper so every build paints the same worlds.
 function seeded(seed) {
   let s = seed >>> 0;
   return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
 }
 
-// Ship hull: pale plating, panel seams, rivet rows, registry lettering and
-// the orange wing stripe of the Kestrel.
 export function hullTexture(registry = 'SV-KESTREL', accent = '#ff7a2a') {
   return canvasTexture(512, 256, (ctx, w, h) => {
     const rnd = seeded(11);
@@ -46,8 +40,6 @@ export function hullTexture(registry = 'SV-KESTREL', accent = '#ff7a2a') {
   }, { repeat: [1, 1] });
 }
 
-// Dark scarred plating for the Redjaw flagship: weld patches, scorch marks,
-// a faded old registry half-painted over with the pirate mark.
 export function scarredHullTexture() {
   return canvasTexture(512, 256, (ctx, w, h) => {
     const rnd = seeded(47);
@@ -56,7 +48,7 @@ export function scarredHullTexture() {
       ctx.fillStyle = `rgba(${60 + rnd() * 50 | 0},${40 + rnd() * 30 | 0},${34 + rnd() * 24 | 0},0.5)`;
       ctx.fillRect(rnd() * w, rnd() * h, 14 + rnd() * 80, 10 + rnd() * 36);
     }
-    for (let i = 0; i < 22; i++) { // scorch blooms
+    for (let i = 0; i < 22; i++) {
       const x = rnd() * w, y = rnd() * h, r = 8 + rnd() * 30;
       const g = ctx.createRadialGradient(x, y, 1, x, y, r);
       g.addColorStop(0, 'rgba(8,6,6,0.85)'); g.addColorStop(1, 'rgba(8,6,6,0)');
@@ -72,8 +64,6 @@ export function scarredHullTexture() {
   });
 }
 
-// Station ring texture: dark metal with rows of warm lit windows. Used both
-// as colour and (brightened) as the emissive map so unlit faces never go black.
 export function stationTexture(seedBase = 23) {
   return canvasTexture(1024, 256, (ctx, w, h) => {
     const rnd = seeded(seedBase);
@@ -112,7 +102,6 @@ export function stationEmissiveTexture(seedBase = 23) {
   }, { repeat: [6, 1] });
 }
 
-// Planet surfaces by kind. Each painter gets the full canvas; equirect wrap.
 const PLANET_PAINTERS = {
   terra(ctx, w, h, rnd) {
     ctx.fillStyle = '#1d5f9e'; ctx.fillRect(0, 0, w, h);
@@ -201,8 +190,6 @@ export function cloudTexture(seed = 31) {
   });
 }
 
-// Soft radial glow sprite — the workhorse for engine glows, beacons, star
-// glints and the golden quest beacon.
 export function glowTexture(inner = 'rgba(255,255,255,1)', outer = 'rgba(255,255,255,0)') {
   return canvasTexture(128, 128, (ctx, w, h) => {
     const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
@@ -211,14 +198,11 @@ export function glowTexture(inner = 'rgba(255,255,255,1)', outer = 'rgba(255,255
   }, { srgb: true });
 }
 
-// Nebula wisp used for the skybox sprites and the PMREM environment scene.
 export function nebulaTexture(hueA = '#1c4d8f', hueB = '#7a4fd0', seed = 53) {
   return canvasTexture(256, 256, (ctx, w, h) => {
     const rnd = seeded(seed);
     ctx.clearRect(0, 0, w, h);
     for (let i = 0; i < 26; i++) {
-      // Keep blob centres inside the canvas with a margin of at least
-      // half the blob's radius, so fewer blobs are clipped by an edge.
       const r = 30 + rnd() * 90;
       const m = r * 0.5;
       const x = m + rnd() * (w - 2 * m), y = m + rnd() * (h - 2 * m);
@@ -227,9 +211,6 @@ export function nebulaTexture(hueA = '#1c4d8f', hueB = '#7a4fd0', seed = 53) {
       g.addColorStop(0, col + '55'); g.addColorStop(1, col + '00');
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
     }
-    // Edge falloff: erase alpha radially so the texture converges to
-    // fully transparent at the canvas borders — a nebula sprite must
-    // never show its square quad outline against the sky.
     const mask = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
     mask.addColorStop(0, 'rgba(0,0,0,0)');
     mask.addColorStop(0.65, 'rgba(0,0,0,0)');
@@ -240,7 +221,6 @@ export function nebulaTexture(hueA = '#1c4d8f', hueB = '#7a4fd0', seed = 53) {
   });
 }
 
-// Surface ground for the Vesper fields: violet rock, dust drifts, crystal grit.
 export function groundTexture() {
   return canvasTexture(512, 512, (ctx, w, h) => {
     const rnd = seeded(97);
@@ -254,7 +234,6 @@ export function groundTexture() {
   }, { repeat: [10, 10] });
 }
 
-// Astronaut suit fabric: white with orange trim blocks and seam lines.
 export function suitTexture() {
   return canvasTexture(256, 256, (ctx, w, h) => {
     const rnd = seeded(3);

@@ -1,8 +1,4 @@
-// world.js: assembles the two places the game happens — the Nova lanes in
-// space (stations, planets, belt, wreck, gate, the Kestrel) and the Vesper
-// crystal fields on the surface. Both live in one scene graph under two
-// groups that main.js toggles; the surface sits far below the lanes so the
-// skybox and lights serve both.
+// world.js: builds the space scene and the Vesper surface; owns the World registry.
 
 import * as THREE from 'three';
 import { ANCHORS, PLANETS, PALETTE } from './config.js';
@@ -19,9 +15,9 @@ export const World = {
   space: null,
   surface: null,
   ship: null,
-  planets: [], // { def, group, surveyedSurface, surveyedDeep }
+  planets: [],
   obstacles: [],
-  surveyObjects: [], // floating scannables: buoy, pod, wreck canisters
+  surveyObjects: [],
   hq: null, outpost: null, wreck: null, gate: null, belt: null,
   surfaceParts: null,
 };
@@ -39,7 +35,6 @@ export function buildWorld(scene) {
   World.surface = surface;
   scene.add(buildSkybox());
 
-  // Key light (the system's star) + cool ambient fill.
   const sun = new THREE.DirectionalLight(0xfff1d6, 2.6);
   sun.position.set(4000, 2600, 1800);
   sun.castShadow = true;
@@ -53,7 +48,6 @@ export function buildWorld(scene) {
   scene.add(hemi);
   World.sun = sun;
 
-  // --- Stations ------------------------------------------------------------
   const hq = buildHeadquarters();
   hq.position.copy(v3(ANCHORS.headquarters.position));
   space.add(hq); World.hq = hq;
@@ -65,7 +59,6 @@ export function buildWorld(scene) {
     { position: outpost.position, radius: ANCHORS.outpost.radius * 0.8, name: 'Meridian Anchorage' },
   );
 
-  // --- Planets --------------------------------------------------------------
   for (const def of PLANETS) {
     const group = buildPlanet({ kind: def.kind === 'twin' ? 'twin' : def.kind, radius: def.radius, seed: def.id.length * 13 + def.radius, clouds: def.kind === 'terra' });
     group.position.copy(v3(def.position));
@@ -84,7 +77,6 @@ export function buildWorld(scene) {
   space.add(nova);
   World.novaTerra = nova;
 
-  // --- Belt, buoy, wreck, pod, gate ----------------------------------------
   const belt = buildAsteroidBelt(ANCHORS.asteroidBelt.count);
   belt.position.copy(v3(ANCHORS.asteroidBelt.position));
   space.add(belt); World.belt = belt;
@@ -99,7 +91,6 @@ export function buildWorld(scene) {
   wreck.rotation.set(0.12, 0.7, 0.08);
   space.add(wreck); World.wreck = wreck;
   World.obstacles.push({ position: wreck.position, radius: 55, name: 'Farwatch Wreck' });
-  // Three black-box canisters drift in the debris field.
   const canOffsets = [[70, 24, 30], [-58, -30, 64], [12, 44, -72]];
   canOffsets.forEach((off, i) => {
     const can = buildFragmentCanister();
@@ -119,7 +110,6 @@ export function buildWorld(scene) {
   gate.rotation.set(0.3, -0.5, 0.15);
   space.add(gate); World.gate = gate;
 
-  // --- The Kestrel -----------------------------------------------------------
   const ship = buildHeroShip();
   space.add(ship);
   World.ship = ship;
@@ -128,9 +118,6 @@ export function buildWorld(scene) {
   return World;
 }
 
-// The Vesper crystal fields: rolling violet terrain, three core crystal
-// clusters (the resonance puzzle), decorative clusters, flora, floating
-// islets, the lander, and beasts that wander the field.
 function buildSurface(surface) {
   const size = 420, segs = 96;
   const geo = new THREE.PlaneGeometry(size, size, segs, segs);
@@ -141,7 +128,7 @@ function buildSurface(surface) {
     const d = Math.hypot(x, z);
     let h = Math.sin(x * 0.045) * 2.2 + Math.cos(z * 0.05) * 2.0 + Math.sin((x + z) * 0.021) * 3.4;
     h *= Math.min(1, d / 60); // flatten the play bowl near spawn
-    if (d > 170) h += (d - 170) * 0.22; // rim rises into crystal hills
+    if (d > 170) h += (d - 170) * 0.22;
     return h;
   };
   for (let i = 0; i < posAttr.count; i++) {
@@ -154,8 +141,6 @@ function buildSurface(surface) {
   ground.receiveShadow = true;
   surface.add(ground);
 
-  // Ringed planet + warm sky glow for the surface backdrop: a big glow
-  // sprite high over the field reads as Vesper's sister world.
   const sister = glowSprite(0xd8b4ff, 300, 0.35);
   sister.position.set(-160, 190, -320);
   surface.add(sister);
@@ -167,7 +152,6 @@ function buildSurface(surface) {
   lander.position.set(0, heightAt(0, 26) + 1.6, 26);
   surface.add(lander);
 
-  // Core clusters: the resonance puzzle. Positions form a loose triangle.
   const cores = [];
   const coreDefs = [
     { pos: [-38, -52], scale: 1.25 },
@@ -180,7 +164,6 @@ function buildSurface(surface) {
     surface.add(cluster);
     cores.push({ group: cluster, collected: false });
   }
-  // Decorative clusters and flora scattered by the seeded walk.
   for (let i = 0; i < 26; i++) {
     const x = (rnd() - 0.5) * 330, z = (rnd() - 0.5) * 330;
     if (Math.hypot(x, z - 26) < 16) continue;
@@ -195,7 +178,6 @@ function buildSurface(surface) {
     f.position.set(x, heightAt(x, z), z);
     surface.add(f);
   }
-  // Floating islets with light-curtain falls.
   const islets = new THREE.Group();
   for (let i = 0; i < 7; i++) {
     const rock = new THREE.Mesh(new THREE.ConeGeometry(7 + rnd() * 9, 10 + rnd() * 10, 7),
@@ -207,7 +189,6 @@ function buildSurface(surface) {
     islets.add(rock, curtain);
   }
   surface.add(islets);
-  // Beasts.
   const beasts = [];
   for (let i = 0; i < 3; i++) {
     const beast = buildBeast();
@@ -216,7 +197,6 @@ function buildSurface(surface) {
     surface.add(beast);
     beasts.push({ group: beast, home: new THREE.Vector3(bx, 0, bz), angle: i * 2.1, state: 'amble', fleeTime: 0 });
   }
-  // Loose fragment shards on the ground (the three field fragments).
   const shards = [];
   const shardDefs = [[24, -30], [-58, -104], [66, -140]];
   for (const [x, z] of shardDefs) {
@@ -230,8 +210,6 @@ function buildSurface(surface) {
   return World.surfaceParts;
 }
 
-// Slow ambient animation for the space scene: station rings turn, shuttles
-// orbit, planets spin, debris tumbles, the gate's gear creeps.
 export function animateWorld(dt, t) {
   if (World.hq) {
     World.hq.rotation.y += dt * 0.014;

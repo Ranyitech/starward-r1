@@ -1,9 +1,4 @@
-// render.js: the rendering pipeline. A WebGPURenderer with an automatic
-// WebGL2 fallback (forceWebGL), a procedural nebula environment for image-
-// based lighting, ACES tone mapping, and a RenderPipeline post chain with
-// bloom. If the WebGPU device dies under a software rasteriser, the safety
-// belt in main.js calls rebuildWithWebGL() and the whole world is rebuilt
-// against a fresh WebGL2 renderer on a fresh canvas.
+// render.js: WebGPURenderer, WebGL2 fallback, PMREM nebula env, RenderPipeline + bloom. Fatal device loss at the title reloads with WebGL2 forced.
 
 import * as THREE from 'three';
 import { RenderPipeline } from 'three/webgpu';
@@ -20,9 +15,6 @@ export const RenderState = {
   usingPost: true,
 };
 
-// Build the PMREM environment from a tiny scene of nebula sprites, so hulls
-// and stations pick up blue/violet reflections (the single biggest cure for
-// the "plastic model" look).
 function buildEnvironment(renderer) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x050d1f);
@@ -63,10 +55,6 @@ export function attachEnvironment(scene, renderer) {
   scene.environmentIntensity = 0.55;
 }
 
-// Post chain: scene pass + additive bloom (strength .85 / radius .4 /
-// threshold .85 as a starting tune). Output node also carries a gentle
-// vignette feel through the bloom falloff; if the pipeline fails to build on
-// an exotic backend, rendering falls back to direct renderer output.
 export function buildPipeline(renderer, scene, camera) {
   try {
     const pipeline = new RenderPipeline(renderer);
@@ -92,8 +80,6 @@ export function renderFrame(scene, camera) {
   else renderer.render(scene, camera);
 }
 
-// The starfield skybox: a big inverted sphere painted with stars plus
-// layered nebula sprites at several depths for parallax.
 export function buildSkybox() {
   const sky = new THREE.Group();
   const starCount = 2600;
@@ -124,7 +110,6 @@ export function buildSkybox() {
     spr.scale.setScalar(5200 + rnd() * 4200);
     sky.add(spr);
   }
-  // Star dust close to the lanes: two Points clouds the ship flies through.
   const dustGeo = new THREE.BufferGeometry();
   const dustCount = 900;
   const dustPos = new Float32Array(dustCount * 3);

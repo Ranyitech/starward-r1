@@ -1,9 +1,4 @@
-// combat.js: the Redjaw ambush. One flagship with three targetable systems
-// (the caged core — the weak point — the engines, and the comms mast), five
-// turrets that fire telegraphed volleys, and three fighters that strafe.
-// The fight has three real resolutions: destroy the core, disable engines
-// AND comms, or negotiate (unlocked by story flags — see main.js). A fourth
-// emergency exit exists: survive while the jump drive charges and run.
+// combat.js: the Redjaw fight — destroy the core, disable engines/comms, negotiate with the truth, or escape. Negotiation needs the privately decoded black box + 6 fragments.
 
 import * as THREE from 'three';
 import { COMBAT_TUNING } from './config.js';
@@ -14,7 +9,7 @@ import { toast, setBossBar, flashVignette } from './hud.js';
 
 export const Combat = {
   active: false,
-  resolved: null, // 'destroyed' | 'disabled' | 'negotiated' | 'escaped'
+  resolved: null,
   flagship: null,
   fighters: [],
   boss: null,
@@ -95,7 +90,6 @@ export function cleanupCombat(scene) {
   setBossBar(false);
 }
 
-// Damage one part of the flagship; returns the resolution if the hit ends it.
 function damageBoss(part, amount, events) {
   const b = Combat.boss;
   if (!b || Combat.resolved) return;
@@ -121,7 +115,6 @@ function damageBoss(part, amount, events) {
   }
 }
 
-// Pick what the cannon is pointing at: nearest part within a narrow cone.
 function aimTarget(shipGroup, forward) {
   const origin = shipGroup.position;
   let best = null;
@@ -174,14 +167,11 @@ function spawnExplosion(scene, pos, scale = 1) {
   Sfx.explosion(scale > 1.2);
 }
 
-// Main per-frame combat update. events: onPlayerDamage(n), onFlagship*,
-// onLockState(text) for the HUD weapon slot.
 export function updateCombat(dt, scene, shipGroup, forward, state, events) {
   if (!Combat.flagship) return;
   Combat.time += dt;
   const shipPos = shipGroup.position;
 
-  // Tracers and explosions fade.
   for (let i = Combat.tracers.length - 1; i >= 0; i--) {
     const t = Combat.tracers[i];
     t.life -= dt;
@@ -191,7 +181,6 @@ export function updateCombat(dt, scene, shipGroup, forward, state, events) {
   if (!Combat.active) return;
 
   const fs = Combat.flagship;
-  // Flagship keeps a fighting distance and turns to face the Kestrel.
   _v.copy(shipPos).sub(fs.position); _v.y *= 0.4;
   const distToShip = _v.length();
   const desiredYaw = Math.atan2(_v.x, _v.z);
@@ -203,7 +192,6 @@ export function updateCombat(dt, scene, shipGroup, forward, state, events) {
   const corePulse = 1 + Math.sin(Combat.time * 3.2) * 0.08;
   fs.userData.core.scale.setScalar(corePulse);
 
-  // --- Player cannon (J or mouse) -------------------------------------------
   Combat.cannonTimer -= dt;
   if ((held('KeyJ')) && Combat.cannonTimer <= 0) {
     Combat.cannonTimer = state.tuning.cannonCooldown;
@@ -223,7 +211,6 @@ export function updateCombat(dt, scene, shipGroup, forward, state, events) {
     }
   }
 
-  // --- Missiles (K): lock takes missileLockSeconds of steady aim -----------
   Combat.missileTimer -= dt;
   const aim = aimTarget(shipGroup, forward);
   if (aim && (aim.part !== 'hull')) {
@@ -273,7 +260,6 @@ export function updateCombat(dt, scene, shipGroup, forward, state, events) {
     m.mesh.rotateX(Math.PI / 2);
   }
 
-  // --- Fighters: orbit and strafe -------------------------------------------
   for (const f of Combat.fighters) {
     if (!f.alive) continue;
     f.angle += dt * 0.55;
@@ -290,7 +276,6 @@ export function updateCombat(dt, scene, shipGroup, forward, state, events) {
     }
   }
 
-  // --- Flagship turret volleys: warn, then fire ------------------------------
   if (Combat.volleyWarning > 0) {
     Combat.volleyWarning -= dt;
     if (Combat.volleyWarning <= 0) {
@@ -314,7 +299,6 @@ export function updateCombat(dt, scene, shipGroup, forward, state, events) {
     }
   }
 
-  // --- Bolts ------------------------------------------------------------------
   for (let i = Combat.bolts.length - 1; i >= 0; i--) {
     const b = Combat.bolts[i];
     b.life -= dt;
@@ -327,7 +311,6 @@ export function updateCombat(dt, scene, shipGroup, forward, state, events) {
     }
   }
 
-  // --- Jump-charge escape ------------------------------------------------------
   Combat.jumpCharge += dt;
   if (Combat.jumpCharge >= COMBAT_TUNING.jumpChargeSeconds && !Combat.resolved) {
     Combat.resolved = 'escaped';

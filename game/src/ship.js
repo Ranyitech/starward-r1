@@ -1,9 +1,4 @@
-// ship.js: the Kestrel's flight model and chase camera.
-// Steering contract (settled by real playtesting, do not "fix"): the ship's
-// nose is +Z, the chase camera sits behind it, and A/D follow the SCREEN —
-// A turns left, D turns right. With forward = +Z that means yaw INCREASES on
-// A. An earlier build inverted this and the pilot caught it in one minute of
-// hands-on flying. W pitches the nose down (stick-forward), S pitches up.
+// ship.js: flight + chase camera. Steering (playtest-settled, do not invert): nose +Z, camera behind, A/D follow the screen — A turns left, yaw increases on A.
 
 import * as THREE from 'three';
 import { SHIP_TUNING } from './config.js';
@@ -16,9 +11,9 @@ export const Ship = {
   pitch: 0,
   speed: 0,
   velocity: new THREE.Vector3(),
-  fuelBurn: 0, // set by update: fuel units consumed this frame
+  fuelBurn: 0,
   collisionCooldown: 0,
-  boostFactor: 0, // 0..1 for FOV stretch and flame scale
+  boostFactor: 0,
 };
 
 const _fwd = new THREE.Vector3();
@@ -39,17 +34,13 @@ export function shipForward(out = _fwd) {
   return out;
 }
 
-// obstacles: [{ position: Vector3, radius }] — planets and stations push the
-// ship out and cost hull on a hard contact (reported via onCollide).
 export function updateShip(dt, state, obstacles, onCollide) {
   const T = SHIP_TUNING;
-  const tune = state.tuning; // refit-adjusted copy owned by main
-  // Steering: A left (+yaw), D right (−yaw). Never inverted.
+  const tune = state.tuning;
   const yawInput = axis(['KeyD'], ['KeyA']);
   Ship.yaw += yawInput * T.yawRate * dt;
   const pitchInput = axis(['KeyS'], ['KeyW']); // W = nose down = +pitch
   Ship.pitch = THREE.MathUtils.clamp(Ship.pitch + pitchInput * T.pitchRate * dt, -T.maxPitch, T.maxPitch);
-  // Gentle auto-level of pitch when no pitch input, keeps flight friendly.
   if (pitchInput === 0) Ship.pitch = THREE.MathUtils.damp(Ship.pitch, 0, 0.25, dt);
 
   Ship.group.quaternion.setFromEuler(new THREE.Euler(Ship.pitch, Ship.yaw, 0, 'YXZ'));
@@ -62,7 +53,6 @@ export function updateShip(dt, state, obstacles, onCollide) {
   Ship.speed = THREE.MathUtils.damp(Ship.speed, target, braking ? 3.2 : 0.8, dt);
   Ship.boostFactor = THREE.MathUtils.damp(Ship.boostFactor, boosting && state.fuel > 0.5 ? 1 : 0, 4, dt);
 
-  // Fuel: boost is thirsty, cruise sips. Refits adjust via state.tuning.
   let burn = 0;
   if (boosting && state.fuel > 0) burn = tune.boostFuelPerSecond * dt;
   else burn = tune.cruiseFuelPerSecond * dt;
@@ -72,12 +62,10 @@ export function updateShip(dt, state, obstacles, onCollide) {
   Ship.velocity.copy(_fwd).multiplyScalar(Ship.speed);
   Ship.group.position.addScaledVector(Ship.velocity, dt);
 
-  // World bounds: a soft wall far outside the lanes.
   const p = Ship.group.position;
   const maxR = 9500;
   if (p.length() > maxR) { p.setLength(maxR); }
 
-  // Collisions: sphere push-out; a fast contact costs hull.
   Ship.collisionCooldown = Math.max(0, Ship.collisionCooldown - dt);
   for (const ob of obstacles) {
     const d = p.distanceTo(ob.position);
@@ -93,7 +81,6 @@ export function updateShip(dt, state, obstacles, onCollide) {
     }
   }
 
-  // Engine flames breathe with boost.
   const ud = Ship.group.userData;
   if (ud.engines) {
     for (const e of ud.engines) {
@@ -106,8 +93,6 @@ export function updateShip(dt, state, obstacles, onCollide) {
   return Ship;
 }
 
-// Chase camera: sits behind and above the ship in ship space, lags on turns,
-// and stretches its FOV slightly under boost for a sense of speed.
 export function updateChaseCamera(camera, dt) {
   const g = Ship.group;
   _desiredCam.set(0, 6.5, -21).applyQuaternion(g.quaternion).add(g.position);

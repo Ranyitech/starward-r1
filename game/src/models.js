@@ -1,9 +1,4 @@
-// models.js: procedural 3D models, one builder per craft and structure.
-// Every model is assembled from primitives with canvas-painted materials and
-// a kit of shared "greeble" parts (antennas, grilles, pipe runs, light
-// strips) so near shots hold up: panel detail lives in the textures, and
-// silhouette detail lives in the greebles. Builders return a THREE.Group and
-// stash animated parts in group.userData.
+// models.js: procedural 3D models from primitives, canvas materials and a shared greeble kit.
 
 import * as THREE from 'three';
 import { PALETTE } from './config.js';
@@ -29,7 +24,6 @@ function glowSprite(color, scale, opacity = 0.85) {
   return s;
 }
 
-// Shared greeble kit: small parts reused across ships and stations.
 function addAntenna(parent, x, y, z, len = 6) {
   const g = new THREE.Group();
   const mast = cyl(0.12, 0.2, len, std({ color: 0x9fb2c8, roughness: 0.5, metalness: 0.7 }), 0, len / 2, 0);
@@ -57,7 +51,6 @@ function addLightStrip(parent, x, y, z, len = 6, color = PALETTE.energyCyan) {
   return strip;
 }
 
-// M1 — the hero ship, SV-KESTREL. Nose points +Z (the game's forward).
 export function buildHeroShip() {
   const ship = new THREE.Group();
   const hull = std({ map: hullTexture(), roughness: 0.42, metalness: 0.55 });
@@ -72,7 +65,6 @@ export function buildHeroShip() {
   const canopy = box(1.7, 0.9, 3.4, glass, 0, 1.95, 5.2);
   ship.add(nose, mid, aft, spine, canopy);
 
-  // Wings with cannon barrels and orange tips.
   const wingGeo = new THREE.BoxGeometry(9.5, 0.35, 3.6);
   for (const side of [-1, 1]) {
     const wing = new THREE.Mesh(wingGeo, hull);
@@ -91,7 +83,6 @@ export function buildHeroShip() {
   addLightStrip(ship, -2.32, 0.9, 0.5, 4, PALETTE.unionGold).rotation.y = Math.PI / 2;
   addLightStrip(ship, 2.32, 0.9, 0.5, 4, PALETTE.unionGold).rotation.y = Math.PI / 2;
 
-  // Twin engines: nozzle rings, inner glow discs and additive flame cones.
   const engines = [];
   for (const side of [-1, 1]) {
     const nozzle = cyl(1.05, 1.3, 1.8, dark, side * 1.55, 0, -6.6); nozzle.rotation.x = Math.PI / 2;
@@ -104,7 +95,6 @@ export function buildHeroShip() {
     ship.add(nozzle, disc, flame, halo);
     engines.push({ flame, halo, disc });
   }
-  // Shield bubble (hidden until combat raises it).
   const shield = new THREE.Mesh(new THREE.SphereGeometry(10.5, 24, 16),
     new THREE.MeshBasicMaterial({ color: 0x37c8ff, transparent: true, opacity: 0.13, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
   shield.visible = false;
@@ -114,9 +104,6 @@ export function buildHeroShip() {
   return ship;
 }
 
-// Ring station builder shared by the outpost and the headquarters: torus
-// rings with lit-window texture, a central tower, domes, docking arms,
-// beacon lights and instanced greeble crates/tanks around the rim.
 function buildRingStation({ ringRadius, ringTube, towerHeight, spires = 0, seed = 23, name = '' }) {
   const st = new THREE.Group();
   const ringMat = std({ map: stationTexture(seed), emissive: 0xffc37a, emissiveMap: stationEmissiveTexture(seed), emissiveIntensity: 0.85, roughness: 0.55, metalness: 0.6 });
@@ -145,7 +132,6 @@ function buildRingStation({ ringRadius, ringTube, towerHeight, spires = 0, seed 
     const lamp = glowSprite(0x37c8ff, 5, 0.7); lamp.position.set(sx, towerHeight * (0.45 + (i % 3) * 0.12), sz);
     st.add(spire, lamp);
   }
-  // Spokes and docking arms.
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
     const spoke = box(ringRadius * 0.92, ringTube * 0.3, ringTube * 0.3, dark, Math.cos(a) * ringRadius * 0.46, 0, Math.sin(a) * ringRadius * 0.46);
@@ -155,7 +141,6 @@ function buildRingStation({ ringRadius, ringTube, towerHeight, spires = 0, seed 
   const dockArm = box(ringTube * 0.7, ringTube * 0.7, ringRadius * 0.34, frame, 0, 0, ringRadius + ringRadius * 0.15);
   st.add(dockArm);
   addLightStrip(st, 0, ringTube * 0.5, ringRadius + ringRadius * 0.3, ringTube * 0.8, PALETTE.unionGold);
-  // Rim greebles: crates and tanks, instanced as one draw.
   const crateGeo = new THREE.BoxGeometry(ringTube * 0.55, ringTube * 0.55, ringTube * 0.55);
   const crates = new THREE.InstancedMesh(crateGeo, dark, 26);
   const dummy = new THREE.Object3D();
@@ -182,7 +167,6 @@ export function buildOutpost() {
 
 export function buildHeadquarters() {
   const hq = buildRingStation({ ringRadius: 215, ringTube: 22, towerHeight: 210, spires: 5, seed: 41, name: 'Helios Citadel' });
-  // Traffic: small shuttle silhouettes circling the citadel.
   const shuttles = new THREE.Group();
   const shuttleMat = std({ color: 0xaec6dd, roughness: 0.4, metalness: 0.6, emissive: 0x37c8ff, emissiveIntensity: 0.4 });
   for (let i = 0; i < 6; i++) {
@@ -195,9 +179,6 @@ export function buildHeadquarters() {
   return hq;
 }
 
-// M4 — the Redjaw flagship: scarred asymmetric hull, five turrets, exposed
-// ribcage breach, and the caged pulsing core that is its weak point. Engines
-// and the comms mast are separate targetable parts (userData).
 export function buildFlagship() {
   const fs = new THREE.Group();
   const scar = std({ map: scarredHullTexture(), roughness: 0.62, metalness: 0.45 });
@@ -209,11 +190,9 @@ export function buildFlagship() {
   bow.rotation.x = Math.PI / 2; bow.rotation.y = Math.PI / 6; bow.position.z = 49; bow.scale.set(1.35, 1, 0.72);
   const stern = box(30, 16, 16, dark, 0, 1, -42);
   fs.add(hullMain, bow, stern);
-  // Asymmetric superstructure and weld patches.
   fs.add(box(10, 7, 20, scar, -8, 9, -6));
   fs.add(box(6, 4, 12, dark, 9, 8.5, 14));
   for (let i = 0; i < 7; i++) fs.add(box(4 + i, 0.4, 5, rib, -10 + i * 3.2, 6.8, -22 + i * 4));
-  // Exposed breach: ribs and an inner pipe bundle on the port side.
   const breach = new THREE.Group();
   for (let i = 0; i < 5; i++) {
     const ribMesh = new THREE.Mesh(new THREE.TorusGeometry(5.5, 0.55, 6, 12, Math.PI), rib);
@@ -223,7 +202,6 @@ export function buildFlagship() {
   addPipeRun(breach, [[0, -3, -9], [1.5, -1, -2], [0, -3, 6]], 0.5, 0xb0563a);
   breach.position.set(-13.5, 0, 4);
   fs.add(breach);
-  // Five turrets (dorsal three, ventral two), each a base + twin barrels.
   const turrets = [];
   const turretAt = (x, y, z) => {
     const t = new THREE.Group();
@@ -234,7 +212,6 @@ export function buildFlagship() {
     fs.add(t); turrets.push(t);
   };
   turretAt(0, 7.4, 26); turretAt(-7, 7.4, 2); turretAt(7, 12.6, -6); turretAt(-6, -7.4, 10); turretAt(6, -7.4, -18);
-  // The caged core: emissive sphere behind rotating cage rings — the weak point.
   const core = new THREE.Group();
   const coreBall = new THREE.Mesh(new THREE.SphereGeometry(4.6, 20, 14), glowMat(0xff5a2a, 3.4));
   const cageA = new THREE.Mesh(new THREE.TorusGeometry(6.4, 0.5, 8, 24), rib);
@@ -244,7 +221,6 @@ export function buildFlagship() {
   core.add(coreBall, cageA, cageB, coreGlow);
   core.position.set(0, -2, -14);
   fs.add(core);
-  // Engines (targetable): three big nozzles at the stern.
   const engines = new THREE.Group();
   for (const dx of [-9, 0, 9]) {
     const nozzle = cyl(2.6, 3.4, 5, dark, dx, 1, -52); nozzle.rotation.x = Math.PI / 2;
@@ -253,7 +229,6 @@ export function buildFlagship() {
     engines.add(nozzle, disc);
   }
   fs.add(engines);
-  // Comms mast (targetable).
   const comms = new THREE.Group();
   const mast = cyl(0.4, 0.6, 16, rib, 0, 8, 0);
   const dish = new THREE.Mesh(new THREE.SphereGeometry(3.6, 12, 8, 0, Math.PI * 2, 0, Math.PI / 3), rib);
@@ -267,7 +242,6 @@ export function buildFlagship() {
   return fs;
 }
 
-// M5 — pirate fighter: stubby wings, red drive glow, scarlet paint.
 export function buildFighter() {
   const f = new THREE.Group();
   const paint = std({ color: 0x8e2f22, roughness: 0.5, metalness: 0.5 });
@@ -285,8 +259,6 @@ export function buildFighter() {
   return f;
 }
 
-// M6 — the astronaut: helmet with gold visor, life-support backpack with two
-// hose tubes, chest lights, and limbs the surface controller swings.
 export function buildAstronaut() {
   const a = new THREE.Group();
   const suit = std({ map: suitTexture(), roughness: 0.8, metalness: 0.05 });
@@ -307,16 +279,13 @@ export function buildAstronaut() {
   const chestLightB = box(0.16, 0.16, 0.06, glowMat(0x9fe8b0, 2.0), 0.05, 1.85, 0.37);
   const chestLightC = box(0.16, 0.16, 0.06, glowMat(0xffd98a, 1.6), 0.35, 1.85, 0.37);
   a.add(torso, pack, tankA, tankB, helmet, visor, lamp, chestLightA, chestLightB, chestLightC);
-  // Life-support hoses: two tube curves from pack to helmet sides.
   addPipeRun(a, [[-0.3, 2.1, -0.8], [-0.62, 2.3, -0.3], [-0.45, 2.55, 0.1]], 0.07, 0x707e90);
   addPipeRun(a, [[0.3, 2.1, -0.8], [0.62, 2.3, -0.3], [0.45, 2.55, 0.1]], 0.07, 0x707e90);
-  // Jet nozzles on the pack.
   const jetL = cyl(0.09, 0.13, 0.4, dark, -0.28, 0.82, -0.6);
   const jetR = cyl(0.09, 0.13, 0.4, dark, 0.28, 0.82, -0.6);
   const jetGlowL = glowSprite(0x7ad7ff, 1.1, 0); jetGlowL.position.set(-0.28, 0.5, -0.6);
   const jetGlowR = glowSprite(0x7ad7ff, 1.1, 0); jetGlowR.position.set(0.28, 0.5, -0.6);
   a.add(jetL, jetR, jetGlowL, jetGlowR);
-  // Limbs: pivot groups at shoulders and hips so the controller can swing them.
   const limb = (w, h, mat) => {
     const pivot = new THREE.Group();
     const mesh = box(w, h, w, mat, 0, -h / 2, 0);
@@ -329,7 +298,6 @@ export function buildAstronaut() {
   const legR = limb(0.38, 1.35, suit); legR.position.set(0.3, 0.85, 0);
   const bootL = box(0.4, 0.22, 0.62, dark, -0.3, 0.12, 0.08);
   const bootR = box(0.4, 0.22, 0.62, dark, 0.3, 0.12, 0.08);
-  // Boots ride with the leg pivots: re-parent them at the pivot feet.
   bootL.position.set(0, -1.3, 0.08); legL.add(bootL);
   bootR.position.set(0, -1.3, 0.08); legR.add(bootR);
   a.add(armL, armR, legL, legR);
@@ -338,9 +306,6 @@ export function buildAstronaut() {
   return a;
 }
 
-// The Farwatch Gate: a vast segmented ring with rune bands, energy conduits,
-// node lights that wake segment by segment, geared inner ring and one broken
-// segment with cables hanging from it.
 export function buildGate() {
   const g = new THREE.Group();
   const stone = std({ color: 0x5d6d80, roughness: 0.6, metalness: 0.65 });
@@ -356,14 +321,12 @@ export function buildGate() {
     const block = box(arcLen * 0.82, 34, 22, i === 9 ? darkMetal : stone);
     block.position.set(Math.cos(a0) * R, Math.sin(a0) * R, 0);
     block.rotation.z = a0 + Math.PI / 2;
-    if (i === 9) { block.position.multiplyScalar(1.03); block.rotation.z += 0.05; } // the broken segment, shifted
+    if (i === 9) { block.position.multiplyScalar(1.03); block.rotation.z += 0.05; }
     seg.add(block);
-    // Rune band: a thin emissive strip along the inner face.
     const rune = box(arcLen * 0.7, 3, 1.2, glowMat(0x37c8ff, 0.7));
     rune.position.set(Math.cos(a0) * (R - 18), Math.sin(a0) * (R - 18), 0);
     rune.rotation.z = a0 + Math.PI / 2;
     seg.add(rune);
-    // Node light + conduit nub on the outer face.
     const node = new THREE.Mesh(new THREE.SphereGeometry(4.2, 12, 8), glowMat(0xffc84d, 0.4));
     node.position.set(Math.cos(a0) * (R + 20), Math.sin(a0) * (R + 20), 0);
     const nub = cyl(2.2, 2.8, 8, darkMetal, Math.cos(a0) * (R + 14), Math.sin(a0) * (R + 14), 0);
@@ -373,7 +336,6 @@ export function buildGate() {
     segments.push(seg);
     g.add(seg);
   }
-  // Geared inner ring: tooth blocks on a slowly rotating group.
   const gear = new THREE.Group();
   for (let i = 0; i < 36; i++) {
     const a = (i / 36) * Math.PI * 2;
@@ -382,7 +344,6 @@ export function buildGate() {
     gear.add(tooth);
   }
   g.add(gear);
-  // Hanging cables from the broken segment.
   addPipeRun(g, [[Math.cos(9 / SEGMENTS * Math.PI * 2) * R, Math.sin(9 / SEGMENTS * Math.PI * 2) * R, 6],
     [Math.cos(9.3 / SEGMENTS * Math.PI * 2) * (R - 40), Math.sin(9.3 / SEGMENTS * Math.PI * 2) * (R - 40), 10],
     [Math.cos(9.5 / SEGMENTS * Math.PI * 2) * (R - 95), Math.sin(9.5 / SEGMENTS * Math.PI * 2) * (R - 95), 4]], 1.1, 0x1c2836);
@@ -392,9 +353,6 @@ export function buildGate() {
   return g;
 }
 
-// The Farwatch wreck: half a ring station's sibling — a torn survey ship
-// built from the same visual family as Meridian Anchorage, with a clean-cut
-// break, exposed ribs, drifting doors and cargo pods.
 export function buildWreck() {
   const w = new THREE.Group();
   const hull = std({ map: hullTexture('FARWATCH', '#8fa4bb'), roughness: 0.6, metalness: 0.5 });
@@ -403,7 +361,6 @@ export function buildWreck() {
   const bridge = box(12, 8, 14, hull, 0, 4, 34);
   const engineBlock = box(16, 10, 12, dark, 0, 0, -34);
   w.add(main, bridge, engineBlock);
-  // The cut: a bright-rimmed disc cap where the ship simply ends.
   const cut = new THREE.Mesh(new THREE.CircleGeometry(9.6, 24), std({ color: 0x141c26, roughness: 0.9, metalness: 0.3, emissive: 0xff8a3a, emissiveIntensity: 0.25 }));
   cut.position.z = -40.2; cut.rotation.y = Math.PI;
   w.add(cut);
@@ -414,7 +371,6 @@ export function buildWreck() {
   }
   addPipeRun(w, [[6, -6, -20], [10, -8, -32], [7, -5, -44]], 0.6, 0x8a6a4a);
   addAntenna(w, 4, 8, 28, 12);
-  // Drifting debris: doors, crates, a cargo pod, hull shards.
   const debris = new THREE.Group();
   const shardGeo = new THREE.ConeGeometry(3, 9, 4);
   for (let i = 0; i < 16; i++) {
@@ -431,7 +387,6 @@ export function buildWreck() {
   return w;
 }
 
-// A small signal buoy: mast, dish, blinking lamp and a fragment canister.
 export function buildBuoy() {
   const b = new THREE.Group();
   const body = cyl(1.6, 2.0, 6, std({ color: 0x9fb2c8, roughness: 0.45, metalness: 0.7 }), 0, 0, 0);
@@ -444,7 +399,6 @@ export function buildBuoy() {
   return b;
 }
 
-// Escape pod: a stubborn little capsule with a lit window band.
 export function buildEscapePod() {
   const p = new THREE.Group();
   const body = new THREE.Mesh(new THREE.CapsuleGeometry(3.2, 5, 6, 12), std({ color: 0xd8c9a8, roughness: 0.55, metalness: 0.4 }));
@@ -456,7 +410,6 @@ export function buildEscapePod() {
   return p;
 }
 
-// A planet with atmosphere shell and (for terra kinds) a cloud layer.
 export function buildPlanet({ kind, radius, seed = 7, clouds = false }) {
   const g = new THREE.Group();
   const surf = new THREE.Mesh(new THREE.SphereGeometry(radius, 40, 26), std({ map: planetTexture(kind, seed), roughness: 0.85, metalness: 0.05 }));
@@ -475,7 +428,6 @@ export function buildPlanet({ kind, radius, seed = 7, clouds = false }) {
   return g;
 }
 
-// Instanced asteroid belt: three rock shapes merged into one instanced mesh.
 export function buildAsteroidBelt(count = 420) {
   const geo = new THREE.IcosahedronGeometry(9, 0);
   const mat = std({ color: 0x6d6258, roughness: 0.95, metalness: 0.08 });
@@ -500,7 +452,6 @@ export function buildAsteroidBelt(count = 420) {
   return inst;
 }
 
-// A floating black-box fragment canister with a violet data glow.
 export function buildFragmentCanister() {
   const g = new THREE.Group();
   const body = box(2.2, 2.2, 2.2, std({ color: 0x2c3646, roughness: 0.4, metalness: 0.7 }));
@@ -511,7 +462,6 @@ export function buildFragmentCanister() {
   return g;
 }
 
-// The surface lander: squat legs, a lit cabin and a ramp — the way home.
 export function buildLander() {
   const l = new THREE.Group();
   const bodyMat = std({ map: hullTexture('LANDER', '#37c8ff'), roughness: 0.5, metalness: 0.6 });
@@ -533,8 +483,6 @@ export function buildLander() {
   return l;
 }
 
-// One crystal cluster for the Vesper fields: three tapered shards, an
-// emissive heart and a glow sprite. Resonance order lights them in sequence.
 export function buildCrystalCluster(scale = 1) {
   const g = new THREE.Group();
   const mat = std({ color: 0x8a6adf, roughness: 0.15, metalness: 0.1, emissive: 0x7a4fd0, emissiveIntensity: 0.85, transparent: true, opacity: 0.94 });
@@ -554,7 +502,6 @@ export function buildCrystalCluster(scale = 1) {
   return g;
 }
 
-// Alien flora for the surface: frond fans in pink and violet, glow blossoms.
 export function buildFlora(scale = 1) {
   const g = new THREE.Group();
   const frondMat = std({ color: 0x7a4fd0, roughness: 0.8, metalness: 0, side: THREE.DoubleSide });
@@ -574,8 +521,6 @@ export function buildFlora(scale = 1) {
   return g;
 }
 
-// A wandering surface beast: low quadruped with a crystal crest. It ambles,
-// and startles away when the astronaut gets close.
 export function buildBeast() {
   const b = new THREE.Group();
   const hide = std({ color: 0x5d5470, roughness: 0.9, metalness: 0.02 });
@@ -599,4 +544,3 @@ export function buildBeast() {
 }
 
 export { glowSprite, std, glowMat };
-

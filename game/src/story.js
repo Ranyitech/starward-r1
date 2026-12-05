@@ -1,12 +1,4 @@
-// story.js: the five-act script of "Echoes of the Farwatch Gate" as data.
-// Dialogue beats, branch choices, the seventeen black-box fragments, the
-// per-act refit choices and the two endings. main.js plays these tables; the
-// dialogue runner in hud.js renders them. All text is original to this game.
-//
-// Speaker keys: clara (the pilot), beacon (the ship AI), shaw (Director
-// Edmund Shaw), mara (Mara Voss, keeper of Meridian Anchorage), redjaw
-// (Silas "Redjaw" Crane), echo (the crew echo stored in the Vesper crystals),
-// narrator (unvoiced log lines).
+// story.js: the five-act script as data — dialogue, the 17 fragments, refits, speakers.
 
 export const SPEAKERS = {
   clara: { name: 'Clara Hale', color: '#7ad7ff' },
@@ -18,8 +10,6 @@ export const SPEAKERS = {
   narrator: { name: 'Ship Log', color: '#8fa8c8' },
 };
 
-// The seventeen fragments of the Farwatch black box. id, where it is found,
-// title, and the short log text Elias Hale left behind.
 export const FRAGMENTS = [
   { id: 'frag-signal', place: 'Signal Buoy', title: 'A Signal That Should Not Exist', text: 'Day 6,114 of silence. If this buoy ever sings again, it means the Gate breathed. Whoever hears it: do not answer with your real name first. It learns names the way fire learns wood. — E.H.' },
   { id: 'frag-lamp', place: 'Meridian Anchorage', title: 'The Lamp in Storage', text: 'For the keeper of Meridian: hold my lamp until a Hale comes asking. If she has my eyes, give it to her lit. If she has my temper, give it to her anyway. — Elias' },
@@ -44,10 +34,6 @@ export function fragmentById(id) {
   return FRAGMENTS.find((f) => f.id === id) || null;
 }
 
-// Dialogue scripts. A script is a list of beats; a beat is either a line
-// { who, text } or a choice { choice: [ {label, flag, reply:[lines]} x2..3 ] }.
-// The runner clears its "playing" flag BEFORE invoking the completion
-// callback — see hud.js — so scripts can chain safely.
 export const SCRIPTS = {
   intro: [
     { who: 'beacon', text: 'Morning, Navigator. Kestrel is fueled, the lanes are clear, and I have taken the liberty of being cheerful about it.' },
@@ -162,8 +148,6 @@ export const SCRIPTS = {
   ],
 };
 
-// Refit (mod) choices offered at the end of acts 1–3. Each act offers three,
-// the player picks one; picks are exclusive per act and stack across acts.
 export const REFITS = [
   { act: 1, options: [
     { id: 'shield-weave', name: 'Aegis Weave', desc: 'Shield capacity +30.' },

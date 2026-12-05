@@ -6,14 +6,7 @@
 <title>STARWARD — Echoes of the Farwatch Gate</title>
 <link rel="stylesheet" href="style.css">
 <script type="importmap">
-{
-  "imports": {
-    "three": "./vendor/three.webgpu.js",
-    "three/webgpu": "./vendor/three.webgpu.js",
-    "three/tsl": "./vendor/three.tsl.js",
-    "three/addons/": "./vendor/addons/"
-  }
-}
+{"imports":{"three":"./vendor/three.webgpu.js","three/webgpu":"./vendor/three.webgpu.js","three/tsl":"./vendor/three.tsl.js","three/addons/":"./vendor/addons/"}}
 </script>
 </head>
 <body>
@@ -22,20 +15,17 @@
 <div id="vignette-flash"></div>
 
 <div id="hud">
-  <!-- Top-left: current objective -->
   <section id="objective" class="panel">
     <div id="objective-act">STARWARD</div>
     <div id="objective-text">A distress signal is waiting.</div>
     <div id="heading-line">HDG 000°</div>
   </section>
 
-  <!-- Top-right: radar and coordinates -->
   <section id="radar-wrap" class="panel">
     <canvas id="radar" width="150" height="150"></canvas>
     <div id="coords">0, 0, 0</div>
   </section>
 
-  <!-- Top-centre: boss bar -->
   <section id="bossbar">
     <div class="boss-name">REDJAW — PIRATE FLAGSHIP</div>
     <div class="boss-row"><span>HULL</span><div class="bar"><div id="boss-hull" class="bar-fill boss"></div></div></div>
@@ -44,7 +34,6 @@
     <div class="boss-row"><span>COMMS</span><div class="bar"><div id="boss-comms" class="bar-fill boss"></div></div></div>
   </section>
 
-  <!-- Bottom-left: ship status and resources -->
   <section id="shipstats" class="panel">
     <div class="ship-name">SV-KESTREL · CLARA HALE</div>
     <div class="stat-row"><span>HULL</span><div class="bar"><div id="bar-hull" class="bar-fill hull"></div></div></div>
@@ -59,7 +48,6 @@
     </div>
   </section>
 
-  <!-- Bottom-right: weapons and the hexagonal speed pod -->
   <section id="weapons" class="panel">
     <div class="weapon"><span class="wkey">J</span> CANNON</div>
     <div class="weapon"><span class="wkey">K</span> MISSILES <b id="weapon-missiles">6</b></div>
@@ -71,23 +59,19 @@
     <div class="pod-cell"><label>SURVEY</label><b id="survey-value">0/18</b></div>
   </section>
 
-  <!-- Right side: discovery log -->
   <aside id="log"></aside>
 
-  <!-- Centre: discovery card -->
   <section id="discovery-card">
     <div id="discovery-title">Discovery</div>
     <div id="discovery-text"></div>
   </section>
 
-  <!-- Frequency-tuning scan panel -->
   <section id="scan-panel">
     <div class="scan-head">FREQUENCY TUNING</div>
     <div class="scan-track"><div id="scan-wave"></div></div>
     <div id="scan-status"></div>
   </section>
 
-  <!-- Dialogue and choices -->
   <section id="dialogue">
     <div id="dialogue-name">Beacon</div>
     <div id="dialogue-text"></div>
@@ -95,11 +79,9 @@
   </section>
   <section id="choices"></section>
 
-  <!-- Bottom centre: route line and context prompt -->
   <div id="route-line"></div>
   <div id="prompt"></div>
 
-  <!-- Navigation marker for the gold beacon -->
   <div id="nav-marker"><div id="nav-label">◇ Target</div></div>
 
   <div id="toast"></div>
@@ -107,7 +89,6 @@
   <div id="surface-hud"><span id="oxygen-line"></span></div>
 </div>
 
-<!-- Title screen -->
 <section id="title-screen">
   <div class="title-inner">
     <div class="title-kicker">UNION SURVEY · NOVA LANES</div>
@@ -126,7 +107,6 @@
   </div>
 </section>
 
-<!-- Dock trade -->
 <section id="trade-panel" class="modal">
   <h2 id="trade-title">Dock Services</h2>
   <div id="trade-wallet"></div>
@@ -136,20 +116,17 @@
   <button id="trade-leave" class="trade-btn leave">Undock</button>
 </section>
 
-<!-- Refit choice -->
 <section id="refit-panel" class="modal">
   <h2 id="refit-title">Refit</h2>
   <div id="refit-options"></div>
 </section>
 
-<!-- Fragment codex -->
 <section id="codex-panel" class="modal">
   <h2>Farwatch Fragments — Ship's Codex</h2>
   <div id="codex-list"></div>
   <div class="codex-hint">Tab — close</div>
 </section>
 
-<!-- End screen -->
 <section id="end-screen" class="modal">
   <h2 id="end-title">Ending</h2>
   <div id="end-stats"></div>

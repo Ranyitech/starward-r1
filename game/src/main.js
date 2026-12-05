@@ -1,9 +1,4 @@
-// main.js: the game itself — state, the five-act quest chain, docking and
-// trade, refits, scoring, the render loop, the WebGPU safety belt, and the
-// window.__starward hooks the screenshot/playtest tools drive.
-//
-// Quest stages: intro -> to-buoy -> to-anchorage -> to-wreck -> to-vesper
-// -> surface -> ambush -> to-gate -> gate-final -> ended (free roam).
+// main.js: state, quest chain, docking, trade, refits, scoring, render loop, __starward hooks.
 
 import * as THREE from 'three';
 import { ANCHORS, PLANETS, PALETTE, INTERACT, COMBAT_TUNING, ACT_MOODS, SCORING } from './config.js';
@@ -15,11 +10,11 @@ import {
   initHud, updateShipStats, setObjective, setHeading, setPrompt, setRouteLine,
   setSpeedPod, setWeapons, setCoords, logDiscovery, showDiscoveryCard, toast, Dialogue, drawRadar,
 } from './hud.js';
+import { startAmbush, updateCombat, negotiationAvailable, resolveNegotiated, cleanupCombat, Combat } from './combat.js';
+import { enterSurface, exitSurface, updateSurface, currentCore, Surface, SURFACE_OFFSET_Y } from './surface.js';
 import { buildBeacon, setBeaconTarget, updateBeacon, hideNavMarker } from './beacon.js';
 import { initShip, updateShip, updateChaseCamera, Ship, shipForward } from './ship.js';
 import { updateScan, findScanTarget, Scan } from './survey.js';
-import { startAmbush, updateCombat, negotiationAvailable, resolveNegotiated, cleanupCombat, Combat } from './combat.js';
-import { enterSurface, exitSurface, updateSurface, currentCore, Surface, SURFACE_OFFSET_Y } from './surface.js';
 import { SCRIPTS, FRAGMENTS, fragmentById, REFITS } from './story.js';
 import { setupShot } from './shots.js';
 
@@ -46,25 +41,14 @@ export const Game = {
 
 function freshState() {
   return {
-    hull: 100, hullMax: 100,
-    shield: 50, shieldMax: 50,
-    fuel: 100, fuelMax: 100,
-    data: 20, artifacts: 0, alloy: 10, crystals: 0,
-    missiles: 6,
-    fragments: new Set(),
-    flags: {},
-    mods: new Set(),
-    blackboxes: 0,
-    surveys: 0,
-    fightersDown: 0,
-    flagshipOutcome: null,
-    ending: null,
-    lastDamageAt: -99,
-    tuning: null,
+    hull: 100, hullMax: 100, shield: 50, shieldMax: 50, fuel: 100, fuelMax: 100,
+    data: 20, artifacts: 0, alloy: 10, crystals: 0, missiles: 6,
+    fragments: new Set(), flags: {}, mods: new Set(),
+    blackboxes: 0, surveys: 0, fightersDown: 0,
+    flagshipOutcome: null, ending: null, lastDamageAt: -99, tuning: null,
   };
 }
 
-// Refit effects fold into a tuning object the other modules read.
 function computeTuning(state) {
   const t = {
     cruiseSpeed: 120, boostSpeed: 330,
@@ -91,10 +75,8 @@ function applyRefit(state, id) {
 }
 
 const v3 = (arr) => new THREE.Vector3(arr[0], arr[1], arr[2]);
+const el = (id) => document.getElementById(id);
 
-// ---------------------------------------------------------------------------
-// Boot
-// ---------------------------------------------------------------------------
 async function boot() {
   initInput();
   initHud();
@@ -102,7 +84,7 @@ async function boot() {
   state.tuning = computeTuning(state);
   Game.state = state;
 
-  const canvasHost = document.getElementById('game-canvas-host');
+  const canvasHost = el('game-canvas-host');
   let canvas = document.createElement('canvas');
   canvas.id = 'game-canvas';
   canvasHost.appendChild(canvas);
@@ -118,7 +100,8 @@ async function boot() {
     canvasHost.appendChild(canvas);
     renderer = await createRenderer(canvas, { forceWebGL: true });
   }
-  document.getElementById('backend-badge').textContent = `renderer: ${RenderState.backend}${RenderState.usingPost ? '' : ''}`;
+  el('backend-badge').textContent = `renderer: ${RenderState.backend}${RenderState.usingPost ? '' : ''}`;
+  if (shotMode) el('backend-badge').style.display = 'none'; // no debug badge in staged screenshots
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(PALETTE.deepSpace);
@@ -161,8 +144,8 @@ async function boot() {
     setupShot(shotMode, Game, World);
   } else {
     Game.mode = 'title';
-    document.getElementById('title-screen').classList.add('visible');
-    document.getElementById('start-btn').addEventListener('click', startGame);
+    el('title-screen').classList.add('visible');
+    el('start-btn').addEventListener('click', startGame);
   }
   exposeHooks();
   requestAnimationFrame(loop);
@@ -171,7 +154,7 @@ async function boot() {
 export function startGame() {
   if (Game.mode !== 'title') return;
   initAudio();
-  document.getElementById('title-screen').classList.remove('visible');
+  el('title-screen').classList.remove('visible');
   Game.mode = 'space';
   Game.startedAt = performance.now();
   setStage('to-buoy');
@@ -180,8 +163,6 @@ export function startGame() {
   logDiscovery('Distress signal logged — Farwatch carrier wave.', 'story');
 }
 
-// Safety belt: a dying WebGPU device under a software rasteriser throws
-// every frame. If that happens early, reload once on the WebGL2 path.
 function noteRenderError() {
   Game.fatalRenderErrors += 1;
   if (Game.fatalRenderErrors > 4 && RenderState.backend === 'webgpu' && !sessionStorage.getItem('starward-forcegl')) {
@@ -255,9 +236,6 @@ function refreshObjectiveAndBeacon() {
   if (target) setBeaconTarget(target); else setBeaconTarget(null);
 }
 
-// ---------------------------------------------------------------------------
-// Fragments, trade, refits
-// ---------------------------------------------------------------------------
 export function gainFragment(id) {
   const s = Game.state;
   if (s.fragments.has(id)) return;
@@ -273,30 +251,30 @@ export function gainFragment(id) {
 function openTrade(stationName) {
   Game.mode = 'docked';
   Game.dockedAt = stationName;
-  const panel = document.getElementById('trade-panel');
+  const panel = el('trade-panel');
   panel.classList.add('visible');
-  document.getElementById('trade-title').textContent = `${stationName} — Dock Services`;
+  el('trade-title').textContent = `${stationName} — Dock Services`;
   renderTrade();
 }
 function renderTrade() {
   const s = Game.state;
-  document.getElementById('trade-wallet').textContent = `Data ${Math.floor(s.data)} · Alloy ${Math.floor(s.alloy)} · Missiles ${s.missiles}`;
-  document.getElementById('trade-fuel').disabled = s.data < 5 || s.fuel >= s.fuelMax;
-  document.getElementById('trade-repair').disabled = s.alloy < 3 || s.hull >= s.hullMax;
-  document.getElementById('trade-missile').disabled = s.alloy < 2;
+  el('trade-wallet').textContent = `Data ${Math.floor(s.data)} · Alloy ${Math.floor(s.alloy)} · Missiles ${s.missiles}`;
+  el('trade-fuel').disabled = s.data < 5 || s.fuel >= s.fuelMax;
+  el('trade-repair').disabled = s.alloy < 3 || s.hull >= s.hullMax;
+  el('trade-missile').disabled = s.alloy < 2;
 }
 function closeTrade() {
-  document.getElementById('trade-panel').classList.remove('visible');
+  el('trade-panel').classList.remove('visible');
   Game.mode = 'space';
   Game.dockedAt = null;
   Sfx.dock();
 }
 function wireTradeButtons() {
   const s = Game.state;
-  document.getElementById('trade-fuel').addEventListener('click', () => { if (s.data >= 5 && s.fuel < s.fuelMax) { s.data -= 5; s.fuel = Math.min(s.fuelMax, s.fuel + 20); renderTrade(); } });
-  document.getElementById('trade-repair').addEventListener('click', () => { if (s.alloy >= 3 && s.hull < s.hullMax) { s.alloy -= 3; s.hull = Math.min(s.hullMax, s.hull + 15); renderTrade(); } });
-  document.getElementById('trade-missile').addEventListener('click', () => { if (s.alloy >= 2) { s.alloy -= 2; s.missiles += 1; renderTrade(); } });
-  document.getElementById('trade-leave').addEventListener('click', () => {
+  el('trade-fuel').addEventListener('click', () => { if (s.data >= 5 && s.fuel < s.fuelMax) { s.data -= 5; s.fuel = Math.min(s.fuelMax, s.fuel + 20); renderTrade(); } });
+  el('trade-repair').addEventListener('click', () => { if (s.alloy >= 3 && s.hull < s.hullMax) { s.alloy -= 3; s.hull = Math.min(s.hullMax, s.hull + 15); renderTrade(); } });
+  el('trade-missile').addEventListener('click', () => { if (s.alloy >= 2) { s.alloy -= 2; s.missiles += 1; renderTrade(); } });
+  el('trade-leave').addEventListener('click', () => {
     const wasAnchorage = Game.dockedAt === 'Meridian Anchorage';
     closeTrade();
     if (wasAnchorage && Game.stage === 'to-anchorage') {
@@ -311,10 +289,10 @@ function maybeShowRefit(act) {
   const entry = REFITS.find((r) => r.act === act);
   if (!entry) return;
   Game.refitsShown.add(act);
-  const panel = document.getElementById('refit-panel');
-  const wrap = document.getElementById('refit-options');
+  const panel = el('refit-panel');
+  const wrap = el('refit-options');
   wrap.innerHTML = '';
-  document.getElementById('refit-title').textContent = `Refit — Act ${act} salvage rights: choose one`;
+  el('refit-title').textContent = `Refit — Act ${act} salvage rights: choose one`;
   for (const opt of entry.options) {
     const btn = document.createElement('button');
     btn.className = 'refit-btn';
@@ -332,9 +310,6 @@ function maybeShowRefit(act) {
   panel.classList.add('visible');
 }
 
-// ---------------------------------------------------------------------------
-// Quest event handlers
-// ---------------------------------------------------------------------------
 function onScanComplete(target, quality) {
   const s = Game.state;
   s.fuel = Math.max(0, s.fuel - 1.2);
@@ -498,7 +473,6 @@ function gateDecision() {
     s.ending = ending;
     Dialogue.play(ending === 'open' ? SCRIPTS.endingOpen : SCRIPTS.endingClose, () => showEndScreen());
     playLullaby('full');
-    // Light the gate nodes segment by segment for the finale.
     World.gate.userData.nodeLights.forEach((n, i) => {
       setTimeout(() => { n.material.emissiveIntensity = 3.2; }, i * 160);
     });
@@ -529,29 +503,25 @@ function showEndScreen() {
   const s = Game.state;
   const { score, rank } = computeScore();
   const seconds = Math.floor(Game.clock);
-  const panel = document.getElementById('end-screen');
-  document.getElementById('end-title').textContent = s.ending === 'open' ? 'Ending — First Light' : 'Ending — The Light That Stays';
-  document.getElementById('end-stats').innerHTML =
+  const panel = el('end-screen');
+  el('end-title').textContent = s.ending === 'open' ? 'Ending — First Light' : 'Ending — The Light That Stays';
+  el('end-stats').innerHTML =
     `Rank <b>${rank}</b> · Score <b>${score}</b><br>` +
     `Fragments ${s.fragments.size}/17 · Surveys ${s.surveys} · Crystals ${s.crystals}/3<br>` +
     `Redjaw: ${s.flagshipOutcome || '—'} · Time ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} · Hull ${Math.max(0, Math.round(s.hull))}%`;
   panel.classList.add('visible');
   Game.mode = 'ended';
   setStage('ended');
-  document.getElementById('roam-btn').addEventListener('click', () => {
+  el('roam-btn').addEventListener('click', () => {
     panel.classList.remove('visible');
     Game.mode = 'space';
   }, { once: true });
 }
 
-// ---------------------------------------------------------------------------
-// Per-frame updates
-// ---------------------------------------------------------------------------
 function updateSpace(dt) {
   const s = Game.state;
   const shipGroup = World.ship;
   const scanning = updateScan(dt, shipGroup.position, World, s, { onComplete: onScanComplete });
-  // While a scan is engaged, A/D tunes the receiver instead of steering.
   const effectiveDt = scanning.scanning ? 0 : dt;
   if (!scanning.scanning) {
     updateShip(dt, s, World.obstacles, (ob) => {
@@ -566,19 +536,16 @@ function updateSpace(dt) {
   void effectiveDt;
   updateChaseCamera(Game.camera, dt);
 
-  // Shield regen after a quiet spell.
   if (Game.clock - s.lastDamageAt > COMBAT_TUNING.shieldRegenDelay && s.shield < s.shieldMax) {
     s.shield = Math.min(s.shieldMax, s.shield + COMBAT_TUNING.shieldRegenRate * dt);
   }
 
-  // Wreck greeting, once.
   if (Game.stage === 'to-wreck' && !Game.wreckGreeted && shipGroup.position.distanceTo(v3(ANCHORS.wreck.position)) < 620) {
     Game.wreckGreeted = true;
     Dialogue.play(SCRIPTS.wreckArrival);
     refreshObjectiveAndBeacon();
   }
 
-  // Docking / landing / gate interactions (hold F).
   let interactTarget = null;
   const pos = shipGroup.position;
   const distHQ = pos.distanceTo(v3(ANCHORS.headquarters.position));
@@ -614,7 +581,6 @@ function updateSpace(dt) {
     updateInteract(dt, false);
   }
 
-  // Context prompt.
   let prompt = '';
   const scanTarget = findScanTarget(pos, World, s);
   if (scanning.scanning) prompt = 'Tuning… hold E, align the waveform with A/D';
@@ -626,7 +592,6 @@ function updateSpace(dt) {
   else if (Game.stage === 'ambush' && negotiationAvailable(s)) prompt = 'Press N — hail Redjaw';
   setPrompt(prompt);
 
-  // Ambush trigger: after leaving Vesper's orbit with the crystals.
   if (Game.stage === 'ambush-pending') {
     Game.stage = 'ambush';
     refreshObjectiveAndBeacon();
@@ -652,10 +617,8 @@ function updateSpace(dt) {
     World.ship.userData.shield.visible = s.shield > 0;
   }
 
-  // Hail key.
   if (Game.stage === 'ambush' && Combat.active && pollTap('KeyN')) hailRedjaw();
 
-  // Tow rescue: out of fuel and drifting.
   Game.towCooldown = Math.max(0, Game.towCooldown - dt);
   if (s.fuel <= 0 && Ship.speed < 34 && Game.towCooldown <= 0 && !Dialogue.isPlaying()) {
     Game.towCooldown = 25;
@@ -665,12 +628,11 @@ function updateSpace(dt) {
     logDiscovery('Tow rescue: +35 fuel, −10 data.', 'danger');
   }
 
-  // HUD numbers.
   updateShipStats(s);
   setWeapons({ missiles: s.missiles, lockState: undefined });
   setCoords(pos.x, pos.y, pos.z);
   setSpeedPod({ speed: Ship.speed, clockSeconds: Game.clock, surveyDone: s.surveys, surveyTotal: 18 });
-  setHeading(`HDG ${headingText()} · ${RenderState.backend.toUpperCase()}`);
+  setHeading(shotMode ? `HDG ${headingText()}` : `HDG ${headingText()} · ${RenderState.backend.toUpperCase()}`);
   drawRadarHud();
 }
 
@@ -681,7 +643,6 @@ function headingText() {
 
 function drawRadarHud() {
   if (Game.mode === 'surface') {
-    // Field radar: cores, shards and the lander around the astronaut.
     const parts = World.surfaceParts;
     const blips = [];
     const add = (x, z, color, big) => blips.push({ pos: { x, z }, color, big });
@@ -720,7 +681,6 @@ function leaveSurface() {
   World.surface.visible = false;
   World.space.visible = true;
   Game.mode = 'space';
-  // Put the Kestrel back in Vesper orbit, pointed home.
   World.ship.position.copy(v3(ANCHORS.vesper.position)).add(new THREE.Vector3(-320, 90, -260));
   Ship.yaw = 2.4;
   Ship.speed = 90;
@@ -764,14 +724,10 @@ function updateSurfaceMode(dt) {
   setSpeedPod({ speed: 0, clockSeconds: Game.clock, surveyDone: s.surveys, surveyTotal: 18 });
   setCoords(Math.round(Surface.pos.x), Math.round(Surface.pos.y), Math.round(Surface.pos.z));
   drawRadarHud();
-  // Beacon in surface mode uses the astronaut's world position.
   const astroWorld = Surface.pos.clone().add(new THREE.Vector3(0, SURFACE_OFFSET_Y, 0));
   updateBeacon(dt, Game.camera, astroWorld);
 }
 
-// ---------------------------------------------------------------------------
-// Loop
-// ---------------------------------------------------------------------------
 let lastTime = performance.now();
 function loop(now) {
   requestAnimationFrame(loop);
@@ -791,14 +747,12 @@ function loop(now) {
     updateBeacon(dt, Game.camera, World.ship.position);
   } else if (Game.mode === 'title') {
     animateWorld(dt, now / 1000);
-    // Slow cinematic orbit of the Citadel on the title screen.
     const t = now / 1000 * 0.05;
     const c = v3(ANCHORS.headquarters.position);
     Game.camera.position.set(c.x + Math.cos(t) * 620, c.y + 150, c.z + Math.sin(t) * 620);
     Game.camera.lookAt(c);
     hideNavMarker();
   }
-  // Global keys: choice digits, codex, mute.
   if (Dialogue.isPlaying()) {
     if (pollTap('Digit1')) Dialogue.chooseIndex(0);
     if (pollTap('Digit2')) Dialogue.chooseIndex(1);
@@ -815,18 +769,17 @@ function loop(now) {
 }
 
 function toggleCodex() {
-  const panel = document.getElementById('codex-panel');
+  const panel = el('codex-panel');
   const open = panel.classList.toggle('visible');
   if (open) {
     const s = Game.state;
-    document.getElementById('codex-list').innerHTML = FRAGMENTS.map((f) => {
+    el('codex-list').innerHTML = FRAGMENTS.map((f) => {
       const have = s.fragments.has(f.id);
       return `<div class="codex-entry ${have ? '' : 'locked'}"><b>${have ? f.title : '— not yet recovered —'}</b><span>${have ? f.text : `${f.place}`}</span></div>`;
     }).join('');
   }
 }
 
-// Dev hooks for the screenshot and playtest tooling (and curious players).
 function exposeHooks() {
   window.__starward = {
     Game, World, Ship, Dialogue, Surface, Combat, Scan,

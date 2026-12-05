@@ -1,7 +1,4 @@
-// STARWARD — Echoes of the Farwatch Gate
-// config.js: every shared constant of the game lives here — palette, world anchors,
-// ship tuning, planet catalogue and scoring weights. Other modules import from this
-// file only; nothing here touches the DOM or three.js.
+// config.js: anchors, planet table, palette, tuning.
 
 export const GAME_TITLE = 'STARWARD';
 export const GAME_SUBTITLE = 'Echoes of the Farwatch Gate';
@@ -10,7 +7,6 @@ export const SHIP_REGISTRY = 'SV-KESTREL';
 export const PILOT_NAME = 'Clara Hale';
 export const WALLET_ADDRESS = '43fUcMgyyfuS1wrRYWk4B232j7VHrCQC3dLa53HvEL8T';
 
-// Cinematic blue palette (design document, part 02).
 export const PALETTE = {
   deepSpace: 0x04122e,
   energyCyan: 0x37c8ff,
@@ -26,7 +22,6 @@ export const PALETTE = {
   hullShadow: 0x5a6c82,
 };
 
-// Fixed world anchors (design document: the map never randomises its landmarks).
 export const ANCHORS = {
   headquarters: { position: [-4300, 200, 2700], radius: 300, name: 'Helios Citadel' },
   outpost: { position: [300, -80, -1400], radius: 170, name: 'Meridian Anchorage' },
@@ -40,10 +35,6 @@ export const ANCHORS = {
   flagshipAmbush: { position: [1500, 300, 900], name: 'Redjaw Ambush Point' },
 };
 
-// The eight surveyable planets scattered around the lanes, plus Vesper and
-// Nova Terra above. survey: 'surface' scan yields data, 'deep' scan yields the
-// listed prize. fragmentId is set on the five planets whose deep layer hides a
-// black-box fragment of the Farwatch.
 export const PLANETS = [
   { id: 'frostring', name: 'Frostring', position: [-3600, -500, -800], radius: 150, kind: 'ice', data: 14, deepPrize: 'fragment', fragmentId: 'frag-frostring' },
   { id: 'scarmark', name: 'Scarmark', position: [1200, 700, -2900], radius: 170, kind: 'scarred', data: 16, deepPrize: 'fragment', fragmentId: 'frag-scarmark' },
@@ -55,13 +46,11 @@ export const PLANETS = [
   { id: 'emberfall', name: 'Emberfall', position: [3400, -300, -1800], radius: 155, kind: 'ember', data: 13, deepPrize: 'artifact' },
 ];
 
-// Ship tuning. The Kestrel always cruises; the pilot steers, pitches, boosts
-// and brakes but never throttles to a stop in open space.
 export const SHIP_TUNING = {
   cruiseSpeed: 120,
   boostSpeed: 330,
   brakeSpeed: 26,
-  yawRate: 0.95, // radians per second at full A/D input
+  yawRate: 0.95,
   pitchRate: 0.62,
   maxPitch: 0.85,
   boostFuelPerSecond: 0.55,
@@ -70,7 +59,6 @@ export const SHIP_TUNING = {
   collisionHullLoss: 6,
 };
 
-// Surface tuning for the Vesper crystal fields.
 export const SURFACE_TUNING = {
   walkSpeed: 26,
   jetSpeed: 15,
@@ -80,11 +68,9 @@ export const SURFACE_TUNING = {
   stormEscapeSeconds: 45,
 };
 
-// Combat tuning. The flagship fight isreadable and winnable: readable, winnable, with
-// three distinct resolutions (destroy, disable, negotiate).
 export const COMBAT_TUNING = {
   flagshipHull: 100,
-  flagshipCoreShare: 0.55, // core takes the majority of the kill
+  flagshipCoreShare: 0.55,
   engineHealth: 30,
   commsHealth: 22,
   fighterHealth: 12,
@@ -100,17 +86,14 @@ export const COMBAT_TUNING = {
   negotiateMinFragments: 6,
 };
 
-// Interaction rule (hard-won): every F action is hold-to-trigger with a short
-// cooldown, never an edge trigger — low frame rates drop edges.
 export const INTERACT = {
   holdSeconds: 1.4,
   cooldownSeconds: 1.0,
-  dockRangePad: 190, // usable range = anchor radius + this pad
+  dockRangePad: 190,
   landMaxSpeed: 60,
-  landBandPad: 170, // orbit band = planet radius + this pad
+  landBandPad: 170,
 };
 
-// Scoring for the debrief screen (design: data + artifacts + crystals + feats).
 export const SCORING = {
   artifactPoints: 15,
   crystalPoints: 25,
@@ -122,7 +105,6 @@ export const SCORING = {
   sRankMaxSeconds: 1500,
 };
 
-// Act lighting moods: key light colour, fog colour, exposure, ambient warmth.
 export const ACT_MOODS = [
   { key: 0xcfe8ff, fog: 0x061a38, exposure: 1.12, name: 'Departure' },
   { key: 0xe8f2f0, fog: 0x11242a, exposure: 1.02, name: 'The Wreck' },

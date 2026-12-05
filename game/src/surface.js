@@ -1,9 +1,4 @@
-// surface.js: the Vesper crystal fields on foot. Third-person astronaut
-// with WASD movement and a jetpack hop, the resonance puzzle (the three core
-// clusters light in sequence — collect them in the order they sing), loose
-// black-box shards, wandering beasts that startle, and the crystal-storm
-// escape that ends the act: when the third core is taken the field exhales,
-// and the pilot has one storm window to get back to the lander.
+// surface.js: Vesper on foot — crystal order puzzle, beasts, storm. Camera always looks north (-Z) from south-above the astronaut.
 
 import * as THREE from 'three';
 import { SURFACE_TUNING } from './config.js';
@@ -17,7 +12,7 @@ export const Surface = {
   astronaut: null,
   pos: new THREE.Vector3(0, 0, 14),
   velY: 0,
-  facing: Math.PI, // face -Z (toward the field from the lander)
+  facing: Math.PI,
   walkPhase: 0,
   coresCollected: 0,
   resonanceIndex: 0,
@@ -27,7 +22,6 @@ export const Surface = {
 };
 
 const _camTarget = new THREE.Vector3();
-// Must match the surface group's offset in world.js.
 export const SURFACE_OFFSET_Y = -9000;
 
 export function enterSurface(scene, parts) {
@@ -51,8 +45,6 @@ export function exitSurface() {
   if (Surface.astronaut) Surface.astronaut.visible = false;
 }
 
-// The currently-lit core cluster (resonance order is fixed 0,1,2 — the
-// sequence the field "sings"). Returns null when all three are collected.
 export function currentCore(parts) {
   if (Surface.resonanceIndex >= parts.cores.length) return null;
   return parts.cores[Surface.resonanceIndex];
@@ -64,8 +56,6 @@ export function updateSurface(dt, camera, parts, state, events) {
   const T = SURFACE_TUNING;
   const a = Surface.astronaut;
 
-  // Movement: WASD in field space (the camera looks toward -Z over the
-  // field), astronaut turns to face the movement direction.
   const mx = axis(['KeyA'], ['KeyD']);
   const mz = axis(['KeyW'], ['KeyS']); // W gives mz=-1: forward on the field is -Z
   const moving = mx !== 0 || mz !== 0;
@@ -80,7 +70,6 @@ export function updateSurface(dt, camera, parts, state, events) {
     Surface.pos.z += (mz / len) * T.walkSpeed * dt;
     Surface.walkPhase += dt * 9;
   }
-  // Jetpack hop.
   const groundY = parts.heightAt(Surface.pos.x, Surface.pos.z);
   if (held('Space') && Surface.pos.y <= groundY + 0.05) {
     Surface.velY = T.jetSpeed;
@@ -89,15 +78,11 @@ export function updateSurface(dt, camera, parts, state, events) {
   Surface.velY += T.gravity * dt;
   Surface.pos.y += Surface.velY * dt;
   if (Surface.pos.y < groundY) { Surface.pos.y = groundY; Surface.velY = 0; }
-  // Keep the pilot inside the field bowl.
   const rr = Math.hypot(Surface.pos.x, Surface.pos.z);
   if (rr > 195) { Surface.pos.x *= 195 / rr; Surface.pos.z *= 195 / rr; }
 
-  // The astronaut is a child of the surface group, so local field
-  // coordinates are correct here; the camera (scene root) needs the offset.
   a.position.set(Surface.pos.x, Surface.pos.y, Surface.pos.z);
   a.rotation.y = Surface.facing;
-  // Procedural limb swing.
   const swing = moving ? Math.sin(Surface.walkPhase) * 0.55 : 0;
   a.userData.armL.rotation.x = swing;
   a.userData.armR.rotation.x = -swing;
@@ -107,13 +92,10 @@ export function updateSurface(dt, camera, parts, state, events) {
   a.userData.jetGlowL.material.opacity = jetting ? 0.8 : 0;
   a.userData.jetGlowR.material.opacity = jetting ? 0.8 : 0;
 
-  // Camera: third person, south of the pilot looking north over the field
-  // (the surface group sits at y = SURFACE_OFFSET_Y in the world).
   _camTarget.set(Surface.pos.x, Surface.pos.y + SURFACE_OFFSET_Y + 6.5, Surface.pos.z + 13.5);
   camera.position.lerp(_camTarget, 1 - Math.exp(-dt * 4.5));
   camera.lookAt(Surface.pos.x, Surface.pos.y + SURFACE_OFFSET_Y + 2.4, Surface.pos.z - 10);
 
-  // Resonance cores: only the lit cluster can be collected; it pulses hard.
   const core = currentCore(parts);
   parts.cores.forEach((c, i) => {
     const isLit = i === Surface.resonanceIndex && !c.collected;
@@ -144,7 +126,6 @@ export function updateSurface(dt, camera, parts, state, events) {
     }
   }
 
-  // Loose shards: walk close and press E.
   for (const shard of parts.shards) {
     if (shard.collected) continue;
     shard.group.rotation.y += dt * 0.8;
@@ -156,7 +137,6 @@ export function updateSurface(dt, camera, parts, state, events) {
     }
   }
 
-  // Beasts amble in circles at home; a close pilot startles them off.
   for (const beast of parts.beasts) {
     const b = beast.group;
     if (beast.state === 'amble') {
@@ -180,13 +160,10 @@ export function updateSurface(dt, camera, parts, state, events) {
     }
   }
 
-  // Storm: the escape clock.
   if (Surface.storm.active) {
     Surface.storm.timeLeft -= dt;
     events.onStormTick(Surface.storm.timeLeft);
     if (Surface.storm.timeLeft <= 0) {
-      // The storm catches the pilot at the lander doorstep regardless — it
-      // costs time and composure, never the run (demo-friendly failure).
       Surface.storm.active = false;
       Surface.storm.timeLeft = T.stormEscapeSeconds;
       toast('The storm breaks over the field — Beacon hauls you up by winch, dignity unrecovered.', 4);
@@ -194,8 +171,6 @@ export function updateSurface(dt, camera, parts, state, events) {
     }
   }
 
-  // Lander return: hold F at the lander once the cores are in (or any time
-  // to abort the landing and return to orbit).
   const landerPos = parts.lander.position;
   const nearLander = horizontalDist(Surface.pos, landerPos) < 11;
   if (nearLander) {

@@ -1,14 +1,4 @@
-// hud.js: every DOM element of the cockpit — objective block, ship bars,
-// resource grid, radar, weapon slots, the hexagonal speed pod, discovery
-// log and card, boss bar, context prompt, the route line, and the dialogue
-// runner with branch choices.
-//
-// DIALOGUE RUNNER CONTRACT (a hard-won lesson): when a beat finishes, the
-// runner first clears its playing flag and hides the line, and only THEN
-// fires completion callbacks and observers. Chained scripts (wreck choice ->
-// negotiation -> ending choice) start their next beat from inside those
-// callbacks; if the flag were still set, the next beat would queue behind a
-// dialogue that no longer exists and the chain would deadlock forever.
+// hud.js: HUD, discovery log, dialogue runner. Contract: clear the playing flag and hide the line BEFORE completion callbacks — chained scripts start inside callbacks and deadlock otherwise.
 
 import { SPEAKERS } from './story.js';
 import { Sfx } from './audio.js';
@@ -155,8 +145,6 @@ export function setScanPanel(visible, progress = 0, statusText = '') {
   }
 }
 
-// Radar: top-down blips around the ship, rotated by ship yaw so "up" on the
-// radar is where the nose points. Range ~2600 units to the rim.
 export function drawRadar(shipPos, yaw, blips, range = 2600) {
   const ctx = Hud.els.radarCtx;
   if (!ctx) return;
@@ -177,14 +165,10 @@ export function drawRadar(shipPos, yaw, blips, range = 2600) {
     ctx.beginPath(); ctx.arc(px, py, blip.big ? 4 : 2.6, 0, 7); ctx.fill();
     if (blip.big) { ctx.strokeStyle = blip.color; ctx.beginPath(); ctx.arc(px, py, 7, 0, 7); ctx.stroke(); }
   }
-  // Own ship: a small triangle at centre, nose up.
   ctx.fillStyle = '#eaf6ff';
   ctx.beginPath(); ctx.moveTo(C, C - 7); ctx.lineTo(C - 4.5, C + 5); ctx.lineTo(C + 4.5, C + 5); ctx.closePath(); ctx.fill();
 }
 
-// ---------------------------------------------------------------------------
-// Dialogue runner. See the contract at the top of this file.
-// ---------------------------------------------------------------------------
 export const Dialogue = {
   playing: false,
   queue: [],
@@ -200,12 +184,12 @@ export const Dialogue = {
 
   play(script, onDone = null) {
     if (!script || script.length === 0) { if (onDone) onDone(); return; }
-    if (this.playing) { // queue behind the running script, never interrupt
+    if (this.playing) {
       this.queue.push({ script, onDone });
       return;
     }
     this.playing = true;
-    this.queue = this.queue; // keep reference stable
+    this.queue = this.queue;
     this._beats = [...script];
     this.onDone = onDone;
     this._next();
@@ -226,7 +210,6 @@ export const Dialogue = {
     Hud.els['dialogue-name'].style.color = speaker.color;
     Hud.els['dialogue-text'].textContent = beat.text;
     box.classList.add('visible');
-    // Reading time scales with length; a click or Space also advances.
     const ms = Math.min(7000, Math.max(1900, beat.text.length * 42));
     clearTimeout(this.charTimer);
     this.charTimer = setTimeout(() => this._advance(), ms);
@@ -264,24 +247,21 @@ export const Dialogue = {
     Sfx.choice();
     for (const fn of this.observers) fn({ type: 'choice', flag: option.flag, option });
     if (this.choiceHandler) this.choiceHandler(option.flag, option);
-    // The reply lines play as part of this same script, then we continue.
     this._beats = [...(option.reply || []), ...this._beats];
     this._next();
   },
 
   _advance() {
-    if (this._pendingChoice) return; // choices need an explicit pick
+    if (this._pendingChoice) return;
     clearTimeout(this.charTimer);
     this._next();
   },
 
-  advance() { // external: click / Space
+  advance() {
     if (this.playing && !this._pendingChoice) this._advance();
   },
 
   _finish() {
-    // CONTRACT: clear state and hide FIRST, then notify. Chained scripts
-    // started from the callback must see playing === false.
     const done = this.onDone;
     this.playing = false;
     this.current = null;

@@ -1,10 +1,6 @@
-// audio.js: all sound is synthesised with WebAudio — no audio files. The
-// lullaby motif (eight notes, Elias Hale's tune) is arranged five ways, one
-// per act: noisy signal, wreck echo, crystal resonance, combat silence and
-// the full ending version. Plus small synth effects for lasers, locks,
-// explosions, scans and UI. M toggles mute.
+// audio.js: synthesized SFX and the lullaby motif (WebAudio, no assets).
 
-const LULLABY = [392.0, 440.0, 523.25, 440.0, 392.0, 329.63, 293.66, 329.63]; // G A C A G E D E
+const LULLABY = [392.0, 440.0, 523.25, 440.0, 392.0, 329.63, 293.66, 329.63];
 
 export const AudioSys = {
   ctx: null,
@@ -57,8 +53,6 @@ function tone({ freq = 440, freqEnd = null, dur = 0.2, type = 'sine', gain = 0.2
   }
 }
 
-// Play the lullaby in one of its five arrangements.
-// style: 'signal' | 'echo' | 'crystal' | 'silent' | 'full'
 export function playLullaby(style = 'full') {
   if (!AudioSys.ctx) return;
   const styles = {
