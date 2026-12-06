@@ -1,21 +1,21 @@
 import * as THREE from 'three';
-import { ANCHORS, PLANETS, PALETTE, INTERACT, COMBAT_TUNING, ACT_MOODS, SCORING } from './config.js';
-import { createRenderer, attachEnvironment, buildPipeline, renderFrame, RenderState, updateQuality, updateLights, setMotionBlur } from './render.js';
-import { buildWorld, animateWorld, World, updateSunShadow } from './world.js';
-import { initParticles, updateParticles, collectFX, attachStreakCamera } from './particles.js';
-import { initInput, held, pollTap, updateInteract } from './input.js';
-import { initAudio, setMuted, playLullaby, Sfx } from './audio.js';
+import { SCRIPTS, FRAGMENTS, fragmentById, REFITS } from './story.js';
 import {
   initHud, updateShipStats, setObjective, setHeading, setPrompt, setRouteLine,
   setSpeedPod, setWeapons, setCoords, logDiscovery, showDiscoveryCard, toast, Dialogue, drawRadar, setSurfaceLine,
 } from './hud.js';
+import { updateScan, findScanTarget, Scan } from './survey.js';
+import { initShip, updateShip, updateChaseCamera, Ship, shipForward } from './ship.js';
+import { buildBeacon, setBeaconTarget, updateBeacon, hideNavMarker } from './beacon.js';
+import { collectFX } from './fx.js';
 import { startAmbush, updateCombat, updateFreeWeapons, negotiationAvailable, resolveNegotiated, cleanupCombat, Combat } from './combat.js';
 import { enterSurface, exitSurface, updateSurface, currentCore, Surface, SURFACE_OFFSET_Y } from './surface.js';
-import { buildBeacon, setBeaconTarget, updateBeacon, hideNavMarker } from './beacon.js';
-import { initShip, updateShip, updateChaseCamera, Ship, shipForward } from './ship.js';
-import { updateScan, findScanTarget, Scan } from './survey.js';
-import { SCRIPTS, FRAGMENTS, fragmentById, REFITS } from './story.js';
-import { setupShot } from './shots.js';
+import { buildWorld, animateWorld, World, updateSunShadow } from './world.js';
+import { createRenderer, attachEnvironment, buildPipeline, renderFrame, RenderState, updateQuality, updateLights, setMotionBlur } from './render.js';
+import { initParticles, updateParticles, attachStreakCamera } from './particles.js';
+import { initInput, held, pollTap, updateInteract } from './input.js';
+import { initAudio, setMuted, playLullaby, Sfx } from './audio.js';
+import { ANCHORS, PLANETS, PALETTE, INTERACT, COMBAT_TUNING, ACT_MOODS, SCORING } from './config.js';
 const params = new URLSearchParams(location.search);
 const shotMode = params.get('shot');
 export const Game = {
@@ -128,15 +128,16 @@ async function boot() {
       if (ev.flag === 'echoRest') { Game.state.flags.echoRest = true; Game.state.flags.trueGateCoords = true; }
     }
   });
+  const staging = await import('./shots.js');
   if (shotMode) {
     Game.mode = 'space';
-    setupShot(shotMode, Game, World);
+    staging.setupShot(shotMode, Game, World);
   } else {
     Game.mode = 'title';
     el('title-screen').classList.add('visible');
     el('start-btn').addEventListener('click', startGame);
   }
-  exposeHooks();
+  staging.exposeHooks({ Game, World, Ship, Dialogue, Surface, Combat, Scan, RenderState, startGame, setStage, gainFragment, computeScore });
   requestAnimationFrame(loop);
 }
 export function startGame() {
@@ -768,30 +769,6 @@ function toggleCodex() {
       return `<div class="codex-entry ${have ? '' : 'locked'}"><b>${have ? f.title : '— not yet recovered —'}</b><span>${have ? f.text : `${f.place}`}</span></div>`;
     }).join('');
   }
-}
-function exposeHooks() {
-  window.__starward = {
-    Game, World, Ship, Dialogue, Surface, Combat, Scan,
-    state: () => ({
-      mode: Game.mode, stage: Game.stage, act: Game.act, clock: Game.clock,
-      hull: Game.state.hull, shield: Game.state.shield, fuel: Game.state.fuel,
-      data: Game.state.data, artifacts: Game.state.artifacts, alloy: Game.state.alloy,
-      crystals: Game.state.crystals, missiles: Game.state.missiles,
-      fragments: [...Game.state.fragments], blackboxes: Game.state.blackboxes,
-      surveys: Game.state.surveys, flags: { ...Game.state.flags },
-      mods: [...Game.state.mods], flagshipOutcome: Game.state.flagshipOutcome,
-      ending: Game.state.ending, shipPos: World.ship.position.toArray(),
-      shipSpeed: Ship.speed, dialoguePlaying: Dialogue.isPlaying(),
-      combatActive: Combat.active, combatResolved: Combat.resolved,
-      surface: { active: Surface.active, pos: Surface.pos.toArray(), cores: Surface.coresCollected, storm: Surface.storm.active },
-      backend: RenderState.backend,
-    }),
-    start: () => startGame(),
-    teleport: (x, y, z) => { World.ship.position.set(x, y, z); },
-    setStage: (st) => setStage(st),
-    gainFragment: (id) => gainFragment(id),
-    score: () => computeScore(),
-  };
 }
 wireTradeButtons();
 boot();

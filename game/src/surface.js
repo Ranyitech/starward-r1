@@ -4,7 +4,7 @@ import { buildAstronaut } from './models.js';
 import { held, axis, updateInteract } from './input.js';
 import { Sfx } from './audio.js';
 import { toast } from './hud.js';
-import { collectFX } from './particles.js';
+import { collectFX } from './fx.js';
 export const Surface = {
   active: false,
   astronaut: null,

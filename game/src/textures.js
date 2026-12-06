@@ -11,119 +11,9 @@ function canvasTexture(width, height, painter, options = {}) {
   return tex;
 }
 const derivedCache = new WeakMap();
-export function deriveSurfaceMaps(tex, strength = 0.55) {
-  const hit = derivedCache.get(tex);
-  if (hit) return hit;
-  const src = tex.image;
-  const w = src.width, h = src.height;
-  const sctx = src.getContext('2d');
-  const data = sctx.getImageData(0, 0, w, h).data;
-  const lum = new Float32Array(w * h);
-  for (let i = 0; i < w * h; i++) lum[i] = (data[i * 4] * 0.35 + data[i * 4 + 1] * 0.45 + data[i * 4 + 2] * 0.2) / 255;
-  const nCanvas = document.createElement('canvas'); nCanvas.width = w; nCanvas.height = h;
-  const nctx = nCanvas.getContext('2d');
-  const nImg = nctx.createImageData(w, h);
-  const rCanvas = document.createElement('canvas'); rCanvas.width = w; rCanvas.height = h;
-  const rctx = rCanvas.getContext('2d');
-  const rImg = rctx.createImageData(w, h);
-  const at = (x, y) => lum[((y + h) % h) * w + ((x + w) % w)];
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const dx = (at(x - 1, y) - at(x + 1, y)) * strength * 2.2;
-    const dy = (at(x, y - 1) - at(x, y + 1)) * strength * 2.2;
-    const inv = 1 / Math.hypot(dx, dy, 1);
-    const o = (y * w + x) * 4;
-    nImg.data[o] = (dx * inv * 0.5 + 0.5) * 255;
-    nImg.data[o + 1] = (dy * inv * 0.5 + 0.5) * 255;
-    nImg.data[o + 2] = inv * 255;
-    nImg.data[o + 3] = 255;
-    const rough = Math.max(70, Math.min(245, 232 - lum[y * w + x] * 130));
-    rImg.data[o] = rImg.data[o + 1] = rImg.data[o + 2] = rough;
-    rImg.data[o + 3] = 255;
-  }
-  nctx.putImageData(nImg, 0, 0);
-  rctx.putImageData(rImg, 0, 0);
-  const mk = (cv) => {
-    const t = new THREE.CanvasTexture(cv);
-    t.wrapS = tex.wrapS; t.wrapT = tex.wrapT;
-    t.repeat.copy(tex.repeat);
-    t.anisotropy = 8;
-    return t;
-  };
-  const out = { normalMap: mk(nCanvas), roughnessMap: mk(rCanvas), normalScale: new THREE.Vector2(strength, strength) };
-  derivedCache.set(tex, out);
-  return out;
-}
 function seeded(seed) {
   let s = seed >>> 0;
   return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
-}
-export function hullTexture(registry = 'SV-KESTREL', accent = '#ff7a2a') {
-  return canvasTexture(1024, 512, (ctx, w, h) => {
-    const rnd = seeded(11);
-    ctx.fillStyle = '#ccd9e6'; ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 60; i++) {
-      ctx.fillStyle = `rgba(${120 + rnd() * 60 | 0},${140 + rnd() * 50 | 0},${165 + rnd() * 45 | 0},0.16)`;
-      ctx.fillRect(rnd() * w, rnd() * h, 40 + rnd() * 160, 24 + rnd() * 80);
-    }
-    for (let i = 0; i < 26; i++) {
-      const px = (rnd() * 8 | 0) * 128, py = (rnd() * 4 | 0) * 128;
-      ctx.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,0.10)' : 'rgba(52,72,96,0.13)';
-      ctx.fillRect(px, py, 128, 128);
-    }
-    ctx.strokeStyle = 'rgba(40,58,78,0.62)'; ctx.lineWidth = 3;
-    for (let x = 0; x <= w; x += 128) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
-    for (let y = 0; y <= h; y += 128) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
-    ctx.strokeStyle = 'rgba(40,58,78,0.32)'; ctx.lineWidth = 1.5;
-    for (let x = 64; x < w; x += 128) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
-    for (let y = 64; y < h; y += 128) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
-    ctx.fillStyle = 'rgba(30,44,62,0.7)';
-    for (let y = 128; y < h; y += 128) for (let x = 12; x < w; x += 24) { ctx.beginPath(); ctx.arc(x, y - 7, 2, 0, 7); ctx.fill(); }
-    ctx.fillStyle = accent; ctx.fillRect(0, h - 84, w, 30);
-    ctx.save(); ctx.beginPath(); ctx.rect(768, h - 150, 180, 40); ctx.clip();
-    for (let x = 750; x < 980; x += 24) { ctx.fillStyle = (x / 24) % 2 ? '#22344a' : '#e8b13a'; ctx.beginPath(); ctx.moveTo(x, h - 110); ctx.lineTo(x + 12, h - 150); ctx.lineTo(x + 24, h - 150); ctx.lineTo(x + 12, h - 110); ctx.fill(); }
-    ctx.restore();
-    ctx.fillStyle = '#22344a'; ctx.font = 'bold 54px system-ui, sans-serif';
-    ctx.fillText(registry, 44, 92);
-    ctx.font = '27px system-ui, sans-serif'; ctx.fillStyle = 'rgba(34,52,74,0.78)';
-    ctx.fillText('UNION SURVEY', 46, 132);
-    ctx.font = 'bold 22px system-ui, sans-serif'; ctx.fillStyle = 'rgba(34,52,74,0.6)';
-    ctx.fillText('NO STEP', 560, 300);
-    ctx.fillText('RESCUE →', 120, 420);
-    ctx.font = 'bold 64px system-ui, sans-serif'; ctx.fillStyle = 'rgba(34,52,74,0.35)';
-    ctx.fillText('07', 880, 240);
-  }, { repeat: [1, 1] });
-}
-export function scarredHullTexture() {
-  return canvasTexture(1024, 512, (ctx, w, h) => {
-    const rnd = seeded(47);
-    ctx.fillStyle = '#58443d'; ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 80; i++) {
-      ctx.fillStyle = `rgba(${70 + rnd() * 55 | 0},${48 + rnd() * 34 | 0},${40 + rnd() * 26 | 0},0.5)`;
-      ctx.fillRect(rnd() * w, rnd() * h, 28 + rnd() * 150, 20 + rnd() * 70);
-    }
-    for (let i = 0; i < 22; i++) {
-      const x = rnd() * w, y = rnd() * h, r = 16 + rnd() * 56;
-      const g = ctx.createRadialGradient(x, y, 1, x, y, r);
-      g.addColorStop(0, 'rgba(8,6,6,0.85)'); g.addColorStop(1, 'rgba(8,6,6,0)');
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
-    }
-    ctx.strokeStyle = 'rgba(16,12,12,0.7)'; ctx.lineWidth = 3;
-    for (let x = 0; x <= w; x += 104) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
-    for (let y = 0; y <= h; y += 104) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
-    ctx.fillStyle = 'rgba(140,120,105,0.35)'; ctx.fillRect(0, 300, w, 46);
-    ctx.strokeStyle = 'rgba(20,14,14,0.8)'; ctx.strokeRect(0, 300, w, 46);
-    for (let x = 40; x < w - 30; x += 62) {
-      ctx.fillStyle = rnd() < 0.3 ? 'rgba(20,16,14,0.9)' : 'rgba(255,196,120,0.5)';
-      ctx.fillRect(x, 190, 26, 9);
-    }
-    ctx.fillStyle = 'rgba(230,220,205,0.4)'; ctx.font = 'bold 48px system-ui, sans-serif';
-    ctx.fillText('FARWATCH', 56, 92);
-    ctx.fillStyle = '#c33d21'; ctx.fillRect(48, 106, 400, 18); // painted over
-    ctx.fillStyle = 'rgba(230,220,205,0.28)'; ctx.font = 'bold 110px system-ui, sans-serif';
-    ctx.fillText('17', 830, 470);
-    ctx.fillStyle = '#ff5a2a'; ctx.font = 'bold 62px system-ui, sans-serif';
-    ctx.fillText('REDJAW', 560, 420);
-  });
 }
 export function stationTexture(seedBase = 23) {
   return canvasTexture(1024, 256, (ctx, w, h) => {
@@ -299,13 +189,6 @@ export function cloudTexture(seed = 31) {
     for (let i = 0; i < 150; i++) { blob(ctx, rnd() * w, rnd() * h, 16 + rnd() * 80, `rgba(255,255,255,${0.05 + rnd() * 0.16})`, rnd); }
   });
 }
-export function glowTexture(inner = 'rgba(255,255,255,1)', outer = 'rgba(255,255,255,0)') {
-  return canvasTexture(128, 128, (ctx, w, h) => {
-    const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
-    g.addColorStop(0, inner); g.addColorStop(0.35, inner.replace(/[\d.]+\)$/, '0.45)')); g.addColorStop(1, outer);
-    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
-  }, { srgb: true });
-}
 export function nebulaTexture(hueA = '#1c4d8f', hueB = '#7a4fd0', seed = 53) {
   return canvasTexture(256, 256, (ctx, w, h) => {
     const rnd = seeded(seed);
@@ -421,24 +304,4 @@ export function groundTexture() {
     for (let i = 0; i < 40; i++) { blob(ctx, rnd() * w, rnd() * h, 14 + rnd() * 52, 'rgba(255,180,130,0.13)', rnd); }
     for (let i = 0; i < 60; i++) { blob(ctx, rnd() * w, rnd() * h, 3 + rnd() * 9, 'rgba(30,20,48,0.28)', rnd); }
   }, { repeat: [10, 10] });
-}
-export function suitTexture() {
-  return canvasTexture(512, 512, (rawCtx, w, h) => {
-    const ctx = rawCtx;
-    ctx.scale(2, 2);
-    w = 256; h = 256;
-    const rnd = seeded(3);
-    ctx.fillStyle = '#e8edf2'; ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = 'rgba(90,105,125,0.5)'; ctx.lineWidth = 2;
-    for (let y = 0; y <= h; y += 42) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
-    for (let i = 0; i < 26; i++) { ctx.fillStyle = 'rgba(150,165,185,0.25)'; ctx.fillRect(rnd() * w, rnd() * h, 8 + rnd() * 30, 5 + rnd() * 14); }
-    ctx.fillStyle = '#ff7a2a'; ctx.fillRect(0, 96, w, 18);
-    ctx.fillStyle = '#22344a'; ctx.font = 'bold 20px system-ui, sans-serif'; ctx.fillText('C. HALE', 18, 66);
-    ctx.fillStyle = 'rgba(38,52,72,0.9)'; ctx.fillRect(86, 128, 84, 62);
-    ctx.fillStyle = 'rgba(120,220,255,0.85)'; ctx.fillRect(96, 138, 30, 20);
-    ctx.fillStyle = 'rgba(255,200,90,0.9)'; ctx.fillRect(134, 138, 12, 12);
-    ctx.fillStyle = 'rgba(160,240,170,0.9)'; ctx.fillRect(134, 156, 12, 12);
-    ctx.fillStyle = 'rgba(255,122,42,0.9)'; ctx.beginPath(); ctx.arc(216, 150, 17, 0, 7); ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.font = 'bold 15px system-ui, sans-serif'; ctx.fillText('V', 211, 156);
-  });
 }

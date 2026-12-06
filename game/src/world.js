@@ -1,13 +1,15 @@
 import * as THREE from 'three';
-import { ANCHORS, PLANETS, PALETTE } from './config.js';
+import { ANCHORS, PLANETS, PALETTE, Quality } from './config.js';
+import { glowSprite, deriveSurfaceMaps } from './models.js';
 import {
   buildHeroShip, buildOutpost, buildHeadquarters, buildPlanet, buildAsteroidBelt,
   buildBuoy, buildEscapePod, buildWreck, buildGate, buildFragmentCanister,
-  buildLander, buildCrystalCluster, buildFlora, buildBeast, glowSprite, updateBelt, buildBlackHole,
+  buildLander, buildCrystalCluster, buildFlora, buildBeast, updateBelt, buildBlackHole,
   buildFreighter, buildShuttleCraft, buildAmbientRingStation, buildSpindleStation,
-} from './models.js';
-import { groundTexture, deriveSurfaceMaps } from './textures.js';
-import { buildSkybox, makeEngineLight, makeGateLight, makeCrystalLight, makeRimLight, setLensTarget, Quality } from './render.js';
+} from './scenery.js';
+import { groundTexture } from './textures.js';
+import { makeEngineLight, makeGateLight, makeCrystalLight, makeRimLight } from './lights.js';
+import { buildSkybox, setLensTarget } from './render.js';
 export const World = {
   scene: null,
   space: null,

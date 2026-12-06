@@ -101,3 +101,4 @@ export const ACT_MOODS = [
   { key: 0xff9a7a, fog: 0x2a0d0d, exposure: 1.08, name: 'Redjaw' },
   { key: 0xfff2cf, fog: 0x0a1c30, exposure: 1.2, name: 'Bring the Light Home' },
 ];
+export const Quality = { tier: 'high', scale: 1, auto: true, fps: 60, lowTime: 0 };

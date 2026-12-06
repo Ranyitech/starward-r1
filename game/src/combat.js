@@ -4,8 +4,8 @@ import { buildFlagship, buildFighter, glowSprite } from './models.js';
 import { held } from './input.js';
 import { Sfx } from './audio.js';
 import { toast, setBossBar, flashVignette } from './hud.js';
-import { burst, ringFX } from './particles.js';
-import { makeCoreLight } from './render.js';
+import { burst, ringFX } from './fx.js';
+import { makeCoreLight } from './lights.js';
 export const Combat = {
   active: false,
   resolved: null,

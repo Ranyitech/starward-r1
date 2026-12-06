@@ -3,7 +3,8 @@ import { RenderPipeline } from 'three/webgpu';
 import { pass, Fn, uniform, screenUV, vec2, vec4, float, max, smoothstep, convertToTexture } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { nebulaTexture, starfieldTexture } from './textures.js';
-import { PALETTE } from './config.js';
+import { PALETTE, Quality } from './config.js';
+import { LightRig } from './lights.js';
 export const RenderState = {
   renderer: null,
   pipeline: null,
@@ -54,16 +55,6 @@ function updateLensUniforms(camera) {
   LensUniforms.strength.value = lensTierStrength;
 }
 const TIER_RANK = { low: 1, medium: 2, high: 3 };
-export const Quality = { tier: 'high', scale: 1, auto: true, fps: 60, lowTime: 0 };
-export const LightRig = {
-  entries: [], engine: null, core: null, crystal: null, gate: null, rim: null,
-  register(light, tag, minTier) { this.entries.push({ light, minTier }); this[tag] = light; return light; },
-};
-export function makeEngineLight() { const l = new THREE.PointLight(0x5fb2ff, 260, 95, 1.8); l.position.set(0, 0, -10); return LightRig.register(l, 'engine', 'low'); }
-export function makeCoreLight() { const l = new THREE.PointLight(0xff8a3a, 5200, 0, 1.7); return LightRig.register(l, 'core', 'low'); }
-export function makeCrystalLight() { const l = new THREE.PointLight(0xb78cff, 150, 60, 1.7); return LightRig.register(l, 'crystal', 'medium'); }
-export function makeGateLight() { const l = new THREE.PointLight(0x37c8ff, 9000, 0, 1.15); return LightRig.register(l, 'gate', 'medium'); }
-export function makeRimLight() { const l = new THREE.DirectionalLight(0x6fb7ff, 0.55); l.position.set(-3500, 900, -2600); return LightRig.register(l, 'rim', 'low'); }
 export function updateLights(dt, ctx = {}) {
   const t = performance.now() / 1000;
   if (LightRig.engine) LightRig.engine.intensity = 150 + (ctx.throttle01 || 0) * 340;

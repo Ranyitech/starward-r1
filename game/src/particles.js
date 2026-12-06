@@ -1,97 +1,8 @@
 import * as THREE from 'three';
-import { glowTexture } from './textures.js';
-import { Quality } from './render.js';
-const _c = new THREE.Color();
-class Pool {
-  constructor(cap, size, parent) {
-    this.cap = cap;
-    this.cursor = 0;
-    this.pos = new Float32Array(cap * 3);
-    this.col = new Float32Array(cap * 3);
-    this.vel = new Float32Array(cap * 3);
-    this.base = new Float32Array(cap * 3);
-    this.life = new Float32Array(cap);
-    this.maxLife = new Float32Array(cap);
-    this.drag = new Float32Array(cap);
-    this.grav = new Float32Array(cap);
-    for (let i = 0; i < cap; i++) this.pos[i * 3 + 1] = -99999;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(this.col, 3));
-    this.points = new THREE.Points(geo, new THREE.PointsMaterial({
-      size, map: glowTexture(), transparent: true, depthWrite: false,
-      blending: THREE.AdditiveBlending, vertexColors: true, sizeAttenuation: true,
-    }));
-    this.points.frustumCulled = false;
-    parent.add(this.points);
-  }
-  spawn(x, y, z, vx, vy, vz, life, r, g, b, drag = 1.2, grav = 0) {
-    const i = this.cursor;
-    this.cursor = (this.cursor + 1) % this.cap;
-    this.pos.set([x, y, z], i * 3);
-    this.vel.set([vx, vy, vz], i * 3);
-    this.base.set([r, g, b], i * 3);
-    this.life[i] = life; this.maxLife[i] = life;
-    this.drag[i] = drag; this.grav[i] = grav;
-  }
-  update(dt) {
-    for (let i = 0; i < this.cap; i++) {
-      if (this.life[i] <= 0) continue;
-      this.life[i] -= dt;
-      const o = i * 3;
-      if (this.life[i] <= 0) { this.col[o] = this.col[o + 1] = this.col[o + 2] = 0; this.pos[o + 1] = -99999; continue; }
-      const d = Math.max(0, 1 - this.drag[i] * dt);
-      this.vel[o] *= d; this.vel[o + 2] *= d;
-      this.vel[o + 1] = this.vel[o + 1] * d + this.grav[i] * dt;
-      this.pos[o] += this.vel[o] * dt;
-      this.pos[o + 1] += this.vel[o + 1] * dt;
-      this.pos[o + 2] += this.vel[o + 2] * dt;
-      const f = this.life[i] / this.maxLife[i];
-      const fade = f < 0.6 ? f / 0.6 : 1;
-      this.col[o] = this.base[o] * fade;
-      this.col[o + 1] = this.base[o + 1] * fade;
-      this.col[o + 2] = this.base[o + 2] * fade;
-    }
-    this.points.geometry.attributes.position.needsUpdate = true;
-    this.points.geometry.attributes.color.needsUpdate = true;
-  }
-}
-class RingPool {
-  constructor(cap, parent) {
-    this.items = [];
-    const geo = new THREE.RingGeometry(0.86, 1, 48);
-    for (let i = 0; i < cap; i++) {
-      const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
-        color: 0xffffff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
-      }));
-      mesh.visible = false;
-      parent.add(mesh);
-      this.items.push({ mesh, life: 0, maxLife: 1, maxR: 10, flat: false });
-    }
-    this.cursor = 0;
-  }
-  spawn(pos, { color = 0xffc84d, maxR = 26, life = 1, flat = false } = {}) {
-    const it = this.items[this.cursor];
-    this.cursor = (this.cursor + 1) % this.items.length;
-    it.mesh.position.copy(pos);
-    it.mesh.material.color.setHex(color);
-    it.mesh.rotation.set(flat ? -Math.PI / 2 : 0, 0, 0);
-    it.life = life; it.maxLife = life; it.maxR = maxR; it.flat = flat;
-    it.mesh.visible = true;
-  }
-  update(dt, camera) {
-    for (const it of this.items) {
-      if (it.life <= 0) continue;
-      it.life -= dt;
-      if (it.life <= 0) { it.mesh.visible = false; it.mesh.material.opacity = 0; continue; }
-      const f = 1 - it.life / it.maxLife;
-      it.mesh.scale.setScalar(0.2 + f * it.maxR);
-      it.mesh.material.opacity = 0.75 * (1 - f);
-      if (!it.flat && camera) it.mesh.quaternion.copy(camera.quaternion);
-    }
-  }
-}
-let burstPool, trailPool, surfacePool, spaceRings, surfaceRings, gateFlow, ambient = [];
+import { glowTexture } from './models.js';
+import { Quality } from './config.js';
+import { Pool, RingPool, P } from './pools.js';
+import { burst, ringFX } from './fx.js';
 let streakGroup = null, streakMat = null, streakPos = null, streakCol = null;
 const streakData = [];
 const STREAK_N = 200;
@@ -135,11 +46,11 @@ export function attachStreakCamera(scene, camera) {
 let trailAcc = 0, rippleTimer = 0;
 const missileAcc = new Map();
 export function initParticles(scene, surfaceGroup, gateGroup) {
-  burstPool = new Pool(560, 7, scene);
-  trailPool = new Pool(340, 5, scene);
-  surfacePool = new Pool(380, 1.5, surfaceGroup);
-  spaceRings = new RingPool(10, scene);
-  surfaceRings = new RingPool(8, surfaceGroup);
+  P.burst = new Pool(560, 7, scene);
+  P.trail = new Pool(340, 5, scene);
+  P.surface = new Pool(380, 1.5, surfaceGroup);
+  P.spaceRings = new RingPool(10, scene);
+  P.surfaceRings = new RingPool(8, surfaceGroup);
   if (gateGroup) {
     const n = 240;
     const pos = new Float32Array(n * 3);
@@ -151,12 +62,12 @@ export function initParticles(scene, surfaceGroup, gateGroup) {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    gateFlow = new THREE.Points(geo, new THREE.PointsMaterial({
+    P.gateFlow = new THREE.Points(geo, new THREE.PointsMaterial({
       size: 8.5, map: glowTexture(), color: 0x54d8ff, transparent: true, opacity: 0.65,
       depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true,
     }));
-    gateFlow.frustumCulled = false;
-    gateGroup.add(gateFlow);
+    P.gateFlow.frustumCulled = false;
+    gateGroup.add(P.gateFlow);
   }
   const layerDefs = [
     { n: 240, box: 1500, size: 2.1, opacity: 0.4, speed: 3.2 },
@@ -176,61 +87,22 @@ export function initParticles(scene, surfaceGroup, gateGroup) {
     }));
     pts.frustumCulled = false;
     scene.add(pts);
-    ambient.push({ pts, ...def });
+    P.ambient.push({ pts, ...def });
   }
-}
-function scaled(n) { return Math.max(1, Math.round(n * Quality.scale)); }
-export function burst(pos, { count = 26, color = 0xffa03a, color2 = null, speed = 26, life = 0.7, drag = 1.6, grav = 0, up = 0 } = {}) {
-  if (!burstPool || !pos) return;
-  _c.setHex(color);
-  const c2 = color2 != null ? new THREE.Color(color2) : _c;
-  const n = scaled(count);
-  for (let i = 0; i < n; i++) {
-    const th = Math.random() * Math.PI * 2, ph = Math.acos(2 * Math.random() - 1);
-    const sp = speed * (0.3 + Math.random() * 0.9);
-    const mix = Math.random();
-    burstPool.spawn(
-      pos.x, pos.y, pos.z,
-      Math.sin(ph) * Math.cos(th) * sp, Math.cos(ph) * sp + up, Math.sin(ph) * Math.sin(th) * sp,
-      life * (0.5 + Math.random() * 0.8),
-      _c.r + (c2.r - _c.r) * mix, _c.g + (c2.g - _c.g) * mix, _c.b + (c2.b - _c.b) * mix,
-      drag, grav);
-  }
-}
-export function ringFX(pos, opts = {}) {
-  if (!pos) return;
-  if (opts.surface) { if (surfaceRings) surfaceRings.spawn(pos, opts); }
-  else if (spaceRings) spaceRings.spawn(pos, opts);
-}
-export function collectFX(pos, { surface = false, color = 0xb78cff } = {}) {
-  if (!pos) return;
-  const pool = surface ? surfacePool : burstPool;
-  if (!pool) return;
-  _c.setHex(color);
-  const R = surface ? 5 : 11;
-  const n = scaled(26);
-  for (let i = 0; i < n; i++) {
-    const th = Math.random() * Math.PI * 2, ph = Math.acos(2 * Math.random() - 1);
-    const sx = pos.x + Math.sin(ph) * Math.cos(th) * R, sy = pos.y + Math.cos(ph) * R, sz = pos.z + Math.sin(ph) * Math.sin(th) * R;
-    const pull = surface ? 9 : 20;
-    pool.spawn(sx, sy, sz, (pos.x - sx) * pull / R, (pos.y - sy) * pull / R + 1.5, (pos.z - sz) * pull / R,
-      0.55 + Math.random() * 0.2, _c.r, _c.g, _c.b, 0.4, 0);
-  }
-  ringFX(pos, { surface, color, maxR: surface ? 9 : 30, life: 0.9, flat: surface });
 }
 export function updateParticles(dt, ctx = {}) {
-  if (!burstPool) return;
-  burstPool.update(dt);
-  trailPool.update(dt);
-  surfacePool.update(dt);
-  spaceRings.update(dt, ctx.camera);
-  surfaceRings.update(dt, ctx.camera);
-  if (gateFlow) {
-    gateFlow.rotation.z += dt * 0.055;
-    gateFlow.material.opacity = 0.5 + Math.sin(performance.now() / 900) * 0.18;
+  if (!P.burst) return;
+  P.burst.update(dt);
+  P.trail.update(dt);
+  P.surface.update(dt);
+  P.spaceRings.update(dt, ctx.camera);
+  P.surfaceRings.update(dt, ctx.camera);
+  if (P.gateFlow) {
+    P.gateFlow.rotation.z += dt * 0.055;
+    P.gateFlow.material.opacity = 0.5 + Math.sin(performance.now() / 900) * 0.18;
   }
   const focus = ctx.focus;
-  for (const layer of ambient) {
+  for (const layer of P.ambient) {
     const arr = layer.pts.geometry.attributes.position.array;
     const half = layer.box / 2;
     for (let i = 0; i < layer.n; i++) {
@@ -254,7 +126,7 @@ export function updateParticles(dt, ctx = {}) {
       for (const nz of ctx.nozzles) {
         const back = 12 + ctx.throttle01 * 30 + bst * 78;
         const spread = 0.8 + bst * 1.8;
-        trailPool.spawn(
+        P.trail.spawn(
           nz.x + (Math.random() - 0.5) * spread, nz.y + (Math.random() - 0.5) * spread, nz.z + (Math.random() - 0.5) * spread,
           ctx.backward.x * back + (Math.random() - 0.5) * 3 + (ctx.shipVel ? ctx.shipVel.x * 0.3 : 0),
           ctx.backward.y * back + (Math.random() - 0.5) * 3 + (ctx.shipVel ? ctx.shipVel.y * 0.3 : 0),
@@ -272,7 +144,7 @@ export function updateParticles(dt, ctx = {}) {
       while (acc >= 1) {
         acc -= 1;
         const p = m.mesh.position;
-        trailPool.spawn(p.x, p.y, p.z, (Math.random() - 0.5) * 1.6, (Math.random() - 0.5) * 1.6, (Math.random() - 0.5) * 1.6,
+        P.trail.spawn(p.x, p.y, p.z, (Math.random() - 0.5) * 1.6, (Math.random() - 0.5) * 1.6, (Math.random() - 0.5) * 1.6,
           0.7 + Math.random() * 0.6, 0.5, 0.53, 0.58, 0.7, 0);
       }
       missileAcc.set(key, acc);
