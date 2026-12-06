@@ -4,28 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>STARWARD — Echoes of the Farwatch Gate</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=7a222d9129">
 <script type="importmap">
-{"imports":{"three":"./vendor/three.webgpu.js","three/webgpu":"./vendor/three.webgpu.js","three/tsl":"./vendor/three.tsl.js","three/addons/":"./vendor/addons/"}}
+{"imports":{"three":"./vendor/three.webgpu.js","three/webgpu":"./vendor/three.webgpu.js","three/tsl":"./vendor/three.tsl.js","three/addons/":"./vendor/addons/","/src/audio.js":"/src/audio.js?v=7a222d9129","/src/beacon.js":"/src/beacon.js?v=7a222d9129","/src/combat.js":"/src/combat.js?v=7a222d9129","/src/config.js":"/src/config.js?v=7a222d9129","/src/hud.js":"/src/hud.js?v=7a222d9129","/src/input.js":"/src/input.js?v=7a222d9129","/src/main.js":"/src/main.js?v=7a222d9129","/src/models.js":"/src/models.js?v=7a222d9129","/src/particles.js":"/src/particles.js?v=7a222d9129","/src/render.js":"/src/render.js?v=7a222d9129","/src/ship.js":"/src/ship.js?v=7a222d9129","/src/shots.js":"/src/shots.js?v=7a222d9129","/src/story.js":"/src/story.js?v=7a222d9129","/src/surface.js":"/src/surface.js?v=7a222d9129","/src/survey.js":"/src/survey.js?v=7a222d9129","/src/textures.js":"/src/textures.js?v=7a222d9129","/src/world.js":"/src/world.js?v=7a222d9129"}}
 </script>
 </head>
 <body>
 <div id="game-canvas-host"></div>
-
 <div id="vignette-flash"></div>
-
 <div id="hud">
   <section id="objective" class="panel">
     <div id="objective-act">STARWARD</div>
     <div id="objective-text">A distress signal is waiting.</div>
     <div id="heading-line">HDG 000°</div>
   </section>
-
   <section id="radar-wrap" class="panel">
     <canvas id="radar" width="150" height="150"></canvas>
     <div id="coords">0, 0, 0</div>
   </section>
-
   <section id="bossbar">
     <div class="boss-name">REDJAW — PIRATE FLAGSHIP</div>
     <div class="boss-row"><span>HULL</span><div class="bar"><div id="boss-hull" class="bar-fill boss"></div></div></div>
@@ -33,21 +29,19 @@
     <div class="boss-row"><span>ENGINES</span><div class="bar"><div id="boss-engines" class="bar-fill boss"></div></div></div>
     <div class="boss-row"><span>COMMS</span><div class="bar"><div id="boss-comms" class="bar-fill boss"></div></div></div>
   </section>
-
   <section id="shipstats" class="panel">
     <div class="ship-name">SV-KESTREL · CLARA HALE</div>
     <div class="stat-row"><span>HULL</span><div class="bar"><div id="bar-hull" class="bar-fill hull"></div></div></div>
     <div class="stat-row"><span>SHIELD</span><div class="bar"><div id="bar-shield" class="bar-fill shield"></div></div></div>
     <div class="stat-row"><span>FUEL</span><div class="bar"><div id="bar-fuel" class="bar-fill fuel"></div></div></div>
     <div class="res-grid">
-      <div class="res"><label>DATA</label><b id="res-data">0</b></div>
-      <div class="res"><label>ARTIFACTS</label><b id="res-artifact">0</b></div>
-      <div class="res"><label>ALLOY</label><b id="res-alloy">0</b></div>
-      <div class="res"><label>CRYSTALS</label><b id="res-crystal">0/3</b></div>
-      <div class="res"><label>FRAGMENTS</label><b id="res-fragments">0/17</b></div>
+      <div class="res"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/><rect x="10" y="10" width="4" height="4"/><path d="M9 6V3M15 6V3M9 21v-3M15 21v-3M6 9H3M6 15H3M21 9h-3M21 15h-3"/></svg><b id="res-data">0</b><label>DATA</label></div>
+      <div class="res"><svg viewBox="0 0 24 24"><path d="M7 4h10l4 6-9 10L3 10z"/><path d="M3 10h18M12 20L8.5 10 12 4l3.5 6z"/></svg><b id="res-artifact">0</b><label>ARTIFACTS</label></div>
+      <div class="res"><svg viewBox="0 0 24 24"><path d="M5 9l3-4h8l3 4v6l-3 4H8l-3-4z"/><path d="M5 12h14"/></svg><b id="res-alloy">0</b><label>ALLOY</label></div>
+      <div class="res"><svg viewBox="0 0 24 24"><path d="M12 2l4 6-1.5 12h-5L8 8z"/><path d="M8 8h8M12 2v20"/></svg><b id="res-crystal">0/3</b><label>CRYSTALS</label></div>
+      <div class="res"><svg viewBox="0 0 24 24"><path d="M6 3l7 3-2 6-6-1zM13 13l6-2 1 8-7 2-2-6z"/></svg><b id="res-fragments">0/17</b><label>FRAGMENTS</label></div>
     </div>
   </section>
-
   <section id="weapons" class="panel">
     <div class="weapon"><span class="wkey">J</span> CANNON</div>
     <div class="weapon"><span class="wkey">K</span> MISSILES <b id="weapon-missiles">6</b></div>
@@ -58,37 +52,31 @@
     <div class="pod-cell"><label>CLOCK</label><b id="clock-value">00:00</b></div>
     <div class="pod-cell"><label>SURVEY</label><b id="survey-value">0/18</b></div>
   </section>
-
   <aside id="log"></aside>
-
   <section id="discovery-card">
     <div id="discovery-title">Discovery</div>
     <div id="discovery-text"></div>
   </section>
-
   <section id="scan-panel">
     <div class="scan-head">FREQUENCY TUNING</div>
+    <canvas id="scan-canvas" width="400" height="52"></canvas>
     <div class="scan-track"><div id="scan-wave"></div></div>
     <div id="scan-status"></div>
   </section>
-
   <section id="dialogue">
     <div id="dialogue-name">Beacon</div>
     <div id="dialogue-text"></div>
-    <div class="dialogue-hint">SPACE / CLICK — continue</div>
+    <div class="dialogue-hint">▼ SPACE / CLICK — continue</div>
   </section>
   <section id="choices"></section>
-
+  <div id="crosshair"><svg viewBox="0 0 46 46"><circle cx="23" cy="23" r="10"/><path d="M23 2v9M23 35v9M2 23h9M35 23h9"/><circle cx="23" cy="23" r="1.6" class="ch-dot"/></svg></div>
   <div id="route-line"></div>
   <div id="prompt"></div>
-
   <div id="nav-marker"><div id="nav-label">◇ Target</div></div>
-
   <div id="toast"></div>
   <div id="backend-badge">renderer: —</div>
   <div id="surface-hud"><span id="oxygen-line"></span></div>
 </div>
-
 <section id="title-screen">
   <div class="title-inner">
     <div class="title-kicker">UNION SURVEY · NOVA LANES</div>
@@ -106,7 +94,6 @@
     <div class="title-foot">A five-act space exploration game · Two endings · Seventeen fragments</div>
   </div>
 </section>
-
 <section id="trade-panel" class="modal">
   <h2 id="trade-title">Dock Services</h2>
   <div id="trade-wallet"></div>
@@ -115,24 +102,20 @@
   <button id="trade-missile" class="trade-btn">Missile +1 <span>2 alloy</span></button>
   <button id="trade-leave" class="trade-btn leave">Undock</button>
 </section>
-
 <section id="refit-panel" class="modal">
   <h2 id="refit-title">Refit</h2>
   <div id="refit-options"></div>
 </section>
-
 <section id="codex-panel" class="modal">
   <h2>Farwatch Fragments — Ship's Codex</h2>
   <div id="codex-list"></div>
   <div class="codex-hint">Tab — close</div>
 </section>
-
 <section id="end-screen" class="modal">
   <h2 id="end-title">Ending</h2>
   <div id="end-stats"></div>
   <button id="roam-btn" class="trade-btn leave">Keep flying — free roam</button>
 </section>
-
-<script type="module" src="src/main.js"></script>
+<script type="module" src="src/main.js?v=7a222d9129"></script>
 </body>
 </html>

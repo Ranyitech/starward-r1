@@ -1,4 +1,3 @@
-
 export const SPEAKERS = {
   clara: { name: 'Clara Hale', color: '#7ad7ff' },
   beacon: { name: 'Beacon', color: '#ffd98a' },
@@ -8,7 +7,6 @@ export const SPEAKERS = {
   echo: { name: 'Echo — Farwatch Crew', color: '#cdb4ff' },
   narrator: { name: 'Ship Log', color: '#8fa8c8' },
 };
-
 export const FRAGMENTS = [
   { id: 'frag-signal', place: 'Signal Buoy', title: 'A Signal That Should Not Exist', text: 'Day 6,114 of silence. If this buoy ever sings again, it means the Gate breathed. Whoever hears it: do not answer with your real name first. It learns names the way fire learns wood. — E.H.' },
   { id: 'frag-lamp', place: 'Meridian Anchorage', title: 'The Lamp in Storage', text: 'For the keeper of Meridian: hold my lamp until a Hale comes asking. If she has my eyes, give it to her lit. If she has my temper, give it to her anyway. — Elias' },
@@ -28,11 +26,9 @@ export const FRAGMENTS = [
   { id: 'frag-gate', place: 'Farwatch Gate', title: 'Inscription on the Ring', text: 'Weathered into the ring metal, in Elias Hale\'s hand: "CLARA — THE LIGHT WAS NEVER IN THE GATE. IT WAS IN WHOEVER CAME BACK FOR IT."' },
   { id: 'frag-beacon', place: 'Beacon', title: 'What Beacon Carried', text: 'Upload manifest, Farwatch, final hour: "Memory core, E. Hale — partial. Enough for jokes. Enough for the lullaby. Not enough to say goodbye with. She will have to finish the sentence herself."' },
 ];
-
 export function fragmentById(id) {
   return FRAGMENTS.find((f) => f.id === id) || null;
 }
-
 export const SCRIPTS = {
   intro: [
     { who: 'beacon', text: 'Morning, Navigator. Kestrel is fueled, the lanes are clear, and I have taken the liberty of being cheerful about it.' },
@@ -146,7 +142,6 @@ export const SCRIPTS = {
     { who: 'narrator', text: 'ENDING — FIRST LIGHT. Ship\'s log, first line of the new watch: "Dad, I am coming to find you. This time, I leave the lamp on."' },
   ],
 };
-
 export const REFITS = [
   { act: 1, options: [
     { id: 'shield-weave', name: 'Aegis Weave', desc: 'Shield capacity +30.' },

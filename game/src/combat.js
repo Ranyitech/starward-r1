@@ -1,11 +1,11 @@
-
 import * as THREE from 'three';
 import { COMBAT_TUNING } from './config.js';
 import { buildFlagship, buildFighter, glowSprite } from './models.js';
 import { held } from './input.js';
 import { Sfx } from './audio.js';
 import { toast, setBossBar, flashVignette } from './hud.js';
-
+import { burst, ringFX } from './particles.js';
+import { makeCoreLight } from './render.js';
 export const Combat = {
   active: false,
   resolved: null,
@@ -24,15 +24,14 @@ export const Combat = {
   jumpCharge: 0,
   time: 0,
 };
-
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
-
 export function startAmbush(scene, ambushPos, shipPos) {
   const fs = buildFlagship();
   fs.position.copy(ambushPos);
   fs.lookAt(shipPos.x, ambushPos.y, shipPos.z);
   scene.add(fs);
+  fs.userData.core.add(makeCoreLight());
   Combat.flagship = fs;
   Combat.boss = {
     hull: COMBAT_TUNING.flagshipHull,
@@ -60,16 +59,13 @@ export function startAmbush(scene, ambushPos, shipPos) {
   setBossBar(true, bossFractions());
   return Combat;
 }
-
 function bossFractions() {
   const b = Combat.boss;
   return { hull: b.hull / b.maxHull, core: b.core / b.maxCore, engines: b.engines / b.maxEngines, comms: b.comms / b.maxComms };
 }
-
 export function negotiationAvailable(state) {
   return state.flags.decodedPrivately && state.fragments.size >= COMBAT_TUNING.negotiateMinFragments;
 }
-
 export function resolveNegotiated() {
   if (!Combat.active || Combat.resolved) return;
   Combat.resolved = 'negotiated';
@@ -77,7 +73,6 @@ export function resolveNegotiated() {
   setBossBar(false);
   toast('Redjaw stands down. The corridor holds — for now.', 4);
 }
-
 export function cleanupCombat(scene) {
   if (Combat.flagship) { scene.remove(Combat.flagship); Combat.flagship = null; }
   for (const f of Combat.fighters) scene.remove(f.group);
@@ -88,7 +83,6 @@ export function cleanupCombat(scene) {
   Combat.bolts = []; Combat.missiles = []; Combat.tracers = [];
   setBossBar(false);
 }
-
 function damageBoss(part, amount, events) {
   const b = Combat.boss;
   if (!b || Combat.resolved) return;
@@ -113,7 +107,6 @@ function damageBoss(part, amount, events) {
     events.onFlagshipDisabled();
   }
 }
-
 function aimTarget(shipGroup, forward) {
   const origin = shipGroup.position;
   let best = null;
@@ -139,7 +132,6 @@ function aimTarget(shipGroup, forward) {
   }
   return best;
 }
-
 function spawnTracer(scene, from, to, color) {
   const geo = new THREE.BufferGeometry().setFromPoints([from, to]);
   const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95 });
@@ -147,7 +139,6 @@ function spawnTracer(scene, from, to, color) {
   scene.add(mesh);
   Combat.tracers.push({ mesh, life: 0.09 });
 }
-
 function spawnBolt(scene, from, dir, speed, friendly = false) {
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(friendly ? 0.9 : 1.3, 8, 6),
     new THREE.MeshBasicMaterial({ color: friendly ? 0x7ad7ff : 0xff6a3a }));
@@ -157,28 +148,111 @@ function spawnBolt(scene, from, dir, speed, friendly = false) {
   scene.add(mesh);
   Combat.bolts.push({ mesh, vel: dir.clone().multiplyScalar(speed), life: 3.2, friendly });
 }
-
 function spawnExplosion(scene, pos, scale = 1) {
   const flash = glowSprite(0xffa03a, 26 * scale, 0.95);
   flash.position.copy(pos);
   scene.add(flash);
   Combat.tracers.push({ mesh: flash, life: 0.5, fadeSprite: true });
+  burst(pos, { count: 30, color: 0xffc36b, color2: 0xff5a2a, speed: 30 * scale, life: 0.8 });
+  burst(pos, { count: 14, color: 0xff7a2a, color2: 0x8a2a10, speed: 13 * scale, life: 1.7, drag: 0.5 });
+  ringFX(pos, { color: 0xffa03a, maxR: 34 * scale, life: 0.7 });
   Sfx.explosion(scale > 1.2);
 }
-
-export function updateCombat(dt, scene, shipGroup, forward, state, events) {
-  if (!Combat.flagship) return;
-  Combat.time += dt;
-  const shipPos = shipGroup.position;
-
+function updateTracers(dt, scene) {
   for (let i = Combat.tracers.length - 1; i >= 0; i--) {
     const t = Combat.tracers[i];
     t.life -= dt;
     if (t.mesh.material) t.mesh.material.opacity = Math.max(0, t.life / (t.fadeSprite ? 0.5 : 0.09));
     if (t.life <= 0) { scene.remove(t.mesh); Combat.tracers.splice(i, 1); }
   }
+}
+function fireCannon(dt, scene, shipGroup, forward, state, events) {
+  Combat.cannonTimer -= dt;
+  if (held('KeyJ') && Combat.cannonTimer <= 0) {
+    Combat.cannonTimer = state.tuning.cannonCooldown;
+    Sfx.laser();
+    const muzzle = shipGroup.position.clone().addScaledVector(forward, 12);
+    const hit = aimTarget(shipGroup, forward);
+    if (hit) {
+      spawnTracer(scene, muzzle, hit.point.clone(), 0x7ad7ff);
+      if (hit.part === 'fighter') {
+        hit.ref.hp -= state.tuning.cannonDamage;
+        if (hit.ref.hp <= 0) { hit.ref.alive = false; spawnExplosion(scene, hit.ref.group.position, 0.8); scene.remove(hit.ref.group); if (events) events.onFighterDown(hit.ref); }
+      } else if (events) {
+        damageBoss(hit.part, state.tuning.cannonDamage, events);
+      }
+    } else {
+      spawnTracer(scene, muzzle, muzzle.clone().addScaledVector(forward, 500), 0x2f7bff);
+    }
+  }
+}
+function spawnMissileMesh(scene, shipPos, forward) {
+  const mesh = new THREE.Mesh(new THREE.ConeGeometry(0.7, 3.4, 8), new THREE.MeshStandardMaterial({ color: 0xd8e4f0, roughness: 0.4, metalness: 0.6 }));
+  mesh.position.copy(shipPos).addScaledVector(forward, 10);
+  scene.add(mesh);
+  return mesh;
+}
+function tryDumbFire(scene, shipGroup, forward, state) {
+  if (held('KeyK') && Combat.missileTimer <= 0 && state.missiles > 0) {
+    Combat.missileTimer = COMBAT_TUNING.missileCooldown;
+    state.missiles -= 1;
+    Sfx.missile();
+    const mesh = spawnMissileMesh(scene, shipGroup.position, forward);
+    Combat.missiles.push({ mesh, target: null, dir: forward.clone(), speed: 160, life: 4 });
+  }
+}
+function updateMissiles(dt, scene, events) {
+  Combat.missileTimer -= dt;
+  const fs = Combat.flagship;
+  for (let i = Combat.missiles.length - 1; i >= 0; i--) {
+    const m = Combat.missiles[i];
+    m.life -= dt;
+    if (!m.target) {
+      if (m.life <= 0) { spawnExplosion(scene, m.mesh.position, 0.7); scene.remove(m.mesh); Combat.missiles.splice(i, 1); continue; }
+      m.speed = Math.min(340, m.speed + dt * 200);
+      m.mesh.position.addScaledVector(m.dir, m.speed * dt);
+      _v.copy(m.mesh.position).add(m.dir);
+      m.mesh.lookAt(_v);
+      m.mesh.rotateX(Math.PI / 2);
+      continue;
+    }
+    let targetPos = null; let part = null; let fighterRef = null;
+    if (typeof m.target === 'string') {
+      if (!fs) { scene.remove(m.mesh); Combat.missiles.splice(i, 1); continue; }
+      part = m.target;
+      targetPos = part === 'core' ? fs.localToWorld(new THREE.Vector3(0, -2, -14))
+        : part === 'engines' ? fs.localToWorld(new THREE.Vector3(0, 1, -52))
+        : fs.localToWorld(new THREE.Vector3(9, 24, -20));
+    } else if (m.target && m.target.alive) { fighterRef = m.target; targetPos = m.target.group.position; }
+    if (!targetPos || m.life <= 0) { scene.remove(m.mesh); Combat.missiles.splice(i, 1); continue; }
+    _v.copy(targetPos).sub(m.mesh.position);
+    const d = _v.length();
+    if (d < 12) {
+      spawnExplosion(scene, targetPos, 1);
+      if (fighterRef) { fighterRef.hp -= COMBAT_TUNING.missileDamage; if (fighterRef.hp <= 0) { fighterRef.alive = false; scene.remove(fighterRef.group); if (events) events.onFighterDown(fighterRef); } }
+      else if (events) damageBoss(part, COMBAT_TUNING.missileDamage, events);
+      scene.remove(m.mesh); Combat.missiles.splice(i, 1);
+      continue;
+    }
+    m.speed = Math.min(340, m.speed + dt * 260);
+    m.mesh.position.addScaledVector(_v.normalize(), m.speed * dt);
+    m.mesh.lookAt(targetPos);
+    m.mesh.rotateX(Math.PI / 2);
+  }
+}
+export function updateFreeWeapons(dt, scene, shipGroup, forward, state) {
+  updateTracers(dt, scene);
+  fireCannon(dt, scene, shipGroup, forward, state, null);
+  updateMissiles(dt, scene, null);
+  tryDumbFire(scene, shipGroup, forward, state);
+}
+export function updateCombat(dt, scene, shipGroup, forward, state, events) {
+  if (!Combat.flagship) return;
+  Combat.time += dt;
+  const shipPos = shipGroup.position;
+  updateTracers(dt, scene);
+  fireCannon(dt, scene, shipGroup, forward, state, events);
   if (!Combat.active) return;
-
   const fs = Combat.flagship;
   _v.copy(shipPos).sub(fs.position); _v.y *= 0.4;
   const distToShip = _v.length();
@@ -190,27 +264,6 @@ export function updateCombat(dt, scene, shipGroup, forward, state, events) {
   fs.userData.cageB.rotation.y += dt * 0.6;
   const corePulse = 1 + Math.sin(Combat.time * 3.2) * 0.08;
   fs.userData.core.scale.setScalar(corePulse);
-
-  Combat.cannonTimer -= dt;
-  if ((held('KeyJ')) && Combat.cannonTimer <= 0) {
-    Combat.cannonTimer = state.tuning.cannonCooldown;
-    Sfx.laser();
-    const muzzle = shipPos.clone().addScaledVector(forward, 12);
-    const hit = aimTarget(shipGroup, forward);
-    if (hit) {
-      spawnTracer(scene, muzzle, hit.point.clone(), 0x7ad7ff);
-      if (hit.part === 'fighter') {
-        hit.ref.hp -= state.tuning.cannonDamage;
-        if (hit.ref.hp <= 0) { hit.ref.alive = false; spawnExplosion(scene, hit.ref.group.position, 0.8); scene.remove(hit.ref.group); events.onFighterDown(hit.ref); }
-      } else {
-        damageBoss(hit.part, state.tuning.cannonDamage, events);
-      }
-    } else {
-      spawnTracer(scene, muzzle, muzzle.clone().addScaledVector(forward, 500), 0x2f7bff);
-    }
-  }
-
-  Combat.missileTimer -= dt;
   const aim = aimTarget(shipGroup, forward);
   if (aim && (aim.part !== 'hull')) {
     if (Combat.lockTarget !== aim.ref && Combat.lockTarget !== aim.part) { Combat.lockTarget = aim.part === 'fighter' ? aim.ref : aim.part; Combat.lockProgress = 0; }
@@ -227,38 +280,12 @@ export function updateCombat(dt, scene, shipGroup, forward, state, events) {
     Combat.missileTimer = COMBAT_TUNING.missileCooldown;
     state.missiles -= 1;
     Sfx.missile(); Sfx.locked();
-    const mesh = new THREE.Mesh(new THREE.ConeGeometry(0.7, 3.4, 8), new THREE.MeshStandardMaterial({ color: 0xd8e4f0, roughness: 0.4, metalness: 0.6 }));
-    mesh.position.copy(shipPos).addScaledVector(forward, 10);
-    scene.add(mesh);
+    const mesh = spawnMissileMesh(scene, shipPos, forward);
     Combat.missiles.push({ mesh, target: Combat.lockTarget, speed: 130, life: 6 });
     Combat.lockProgress = 0; Combat.lockTarget = null;
   }
-  for (let i = Combat.missiles.length - 1; i >= 0; i--) {
-    const m = Combat.missiles[i];
-    m.life -= dt;
-    let targetPos = null; let part = null; let fighterRef = null;
-    if (typeof m.target === 'string') {
-      part = m.target;
-      targetPos = part === 'core' ? fs.localToWorld(new THREE.Vector3(0, -2, -14))
-        : part === 'engines' ? fs.localToWorld(new THREE.Vector3(0, 1, -52))
-        : fs.localToWorld(new THREE.Vector3(9, 24, -20));
-    } else if (m.target && m.target.alive) { fighterRef = m.target; targetPos = m.target.group.position; }
-    if (!targetPos || m.life <= 0) { scene.remove(m.mesh); Combat.missiles.splice(i, 1); continue; }
-    _v.copy(targetPos).sub(m.mesh.position);
-    const d = _v.length();
-    if (d < 12) {
-      spawnExplosion(scene, targetPos, 1);
-      if (fighterRef) { fighterRef.hp -= COMBAT_TUNING.missileDamage; if (fighterRef.hp <= 0) { fighterRef.alive = false; scene.remove(fighterRef.group); events.onFighterDown(fighterRef); } }
-      else damageBoss(part, COMBAT_TUNING.missileDamage, events);
-      scene.remove(m.mesh); Combat.missiles.splice(i, 1);
-      continue;
-    }
-    m.speed = Math.min(340, m.speed + dt * 260);
-    m.mesh.position.addScaledVector(_v.normalize(), m.speed * dt);
-    m.mesh.lookAt(targetPos);
-    m.mesh.rotateX(Math.PI / 2);
-  }
-
+  tryDumbFire(scene, shipGroup, forward, state);
+  updateMissiles(dt, scene, events);
   for (const f of Combat.fighters) {
     if (!f.alive) continue;
     f.angle += dt * 0.55;
@@ -274,7 +301,6 @@ export function updateCombat(dt, scene, shipGroup, forward, state, events) {
       spawnBolt(scene, f.group.position.clone(), _v2, 260);
     }
   }
-
   if (Combat.volleyWarning > 0) {
     Combat.volleyWarning -= dt;
     if (Combat.volleyWarning <= 0) {
@@ -297,7 +323,6 @@ export function updateCombat(dt, scene, shipGroup, forward, state, events) {
       events.onVolleyWarning();
     }
   }
-
   for (let i = Combat.bolts.length - 1; i >= 0; i--) {
     const b = Combat.bolts[i];
     b.life -= dt;
@@ -309,7 +334,6 @@ export function updateCombat(dt, scene, shipGroup, forward, state, events) {
       events.onPlayerDamage(4.5, 'bolt');
     }
   }
-
   Combat.jumpCharge += dt;
   if (Combat.jumpCharge >= COMBAT_TUNING.jumpChargeSeconds && !Combat.resolved) {
     Combat.resolved = 'escaped';
@@ -318,7 +342,6 @@ export function updateCombat(dt, scene, shipGroup, forward, state, events) {
     events.onJumpReady();
   }
 }
-
 function clampAngle(a) {
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;

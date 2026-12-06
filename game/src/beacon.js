@@ -1,9 +1,7 @@
-
 import * as THREE from 'three';
 import { PALETTE } from './config.js';
 import { glowSprite } from './models.js';
 import { Hud, setRouteLine } from './hud.js';
-
 export const Beacon = {
   group: null,
   pillar: null,
@@ -13,36 +11,32 @@ export const Beacon = {
   target: null,
   time: 0,
 };
-
 export function buildBeacon(scene) {
   const g = new THREE.Group();
   const gold = PALETTE.beaconGold;
   const pillarMat = new THREE.MeshBasicMaterial({ color: gold, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
   const pillar = new THREE.Mesh(new THREE.CylinderGeometry(9, 13, 1500, 18, 1, true), pillarMat);
   pillar.position.y = 750;
-  const coreMat = new THREE.MeshBasicMaterial({ color: 0xffe9a8, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  const coreMat = new THREE.MeshBasicMaterial({ color: 0xffe9a8, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
   const core = new THREE.Mesh(new THREE.CylinderGeometry(3, 4.5, 1500, 12, 1, true), coreMat);
   core.position.y = 750;
   const ringMat = new THREE.MeshBasicMaterial({ color: gold, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.86, 1.0, 48), ringMat);
   ring.rotation.x = -Math.PI / 2;
   const diamond = new THREE.Mesh(new THREE.OctahedronGeometry(7), new THREE.MeshStandardMaterial({ color: 0xffc84d, emissive: 0xffa726, emissiveIntensity: 2.2, roughness: 0.3, metalness: 0.4 }));
-  const halo = glowSprite(gold, 60, 0.55);
+  const halo = glowSprite(gold, 60, 0.4);
   g.add(pillar, core, ring, diamond, halo);
   g.visible = false;
   scene.add(g);
   Object.assign(Beacon, { group: g, pillar, ring, diamond, halo });
   return g;
 }
-
 export function setBeaconTarget(target) {
   Beacon.target = target;
   if (Beacon.group) Beacon.group.visible = !!target;
   if (!target) setRouteLine('');
 }
-
 export function clearBeacon() { setBeaconTarget(null); }
-
 const _v = new THREE.Vector3();
 export function updateBeacon(dt, camera, shipPos) {
   const b = Beacon;
@@ -60,8 +54,7 @@ export function updateBeacon(dt, camera, shipPos) {
   b.diamond.rotation.y += dt * 1.4;
   b.diamond.rotation.x = Math.sin(b.time * 0.9) * 0.25;
   b.halo.position.y = b.diamond.position.y;
-  b.pillar.material.opacity = 0.13 + 0.05 * Math.sin(b.time * 2.0);
-
+  b.pillar.material.opacity = 0.07 + 0.025 * Math.sin(b.time * 2.0);
   const marker = Hud.els['nav-marker'];
   const label = Hud.els['nav-label'];
   if (marker && camera) {
@@ -84,14 +77,12 @@ export function updateBeacon(dt, camera, shipPos) {
   }
   setRouteLine(`◇ ${t.name} · ${Math.round(shipPos.distanceTo(pos))} — ${t.action}`);
 }
-
 function arrowFor(dx, dy, x, y) {
   const ang = Math.atan2(-(y), x);
   const arrows = ['→', '↘', '↓', '↙', '←', '↖', '↑', '↗'];
   const idx = Math.round(((ang + Math.PI * 2) % (Math.PI * 2)) / (Math.PI / 4)) % 8;
   return arrows[idx];
 }
-
 export function hideNavMarker() {
   const marker = Hud.els['nav-marker'];
   if (marker) marker.classList.remove('visible');

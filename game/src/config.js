@@ -1,11 +1,9 @@
-
 export const GAME_TITLE = 'STARWARD';
 export const GAME_SUBTITLE = 'Echoes of the Farwatch Gate';
 export const SHIP_NAME = 'Kestrel';
 export const SHIP_REGISTRY = 'SV-KESTREL';
 export const PILOT_NAME = 'Clara Hale';
 export const WALLET_ADDRESS = '43fUcMgyyfuS1wrRYWk4B232j7VHrCQC3dLa53HvEL8T';
-
 export const PALETTE = {
   deepSpace: 0x04122e,
   energyCyan: 0x37c8ff,
@@ -20,7 +18,6 @@ export const PALETTE = {
   hullWhite: 0xdfe8f2,
   hullShadow: 0x5a6c82,
 };
-
 export const ANCHORS = {
   headquarters: { position: [-4300, 200, 2700], radius: 300, name: 'Helios Citadel' },
   outpost: { position: [300, -80, -1400], radius: 170, name: 'Meridian Anchorage' },
@@ -33,7 +30,6 @@ export const ANCHORS = {
   gate: { position: [5400, 950, -3800], radius: 420, name: 'Farwatch Gate' },
   flagshipAmbush: { position: [1500, 300, 900], name: 'Redjaw Ambush Point' },
 };
-
 export const PLANETS = [
   { id: 'frostring', name: 'Frostring', position: [-3600, -500, -800], radius: 150, kind: 'ice', data: 14, deepPrize: 'fragment', fragmentId: 'frag-frostring' },
   { id: 'scarmark', name: 'Scarmark', position: [1200, 700, -2900], radius: 170, kind: 'scarred', data: 16, deepPrize: 'fragment', fragmentId: 'frag-scarmark' },
@@ -44,7 +40,6 @@ export const PLANETS = [
   { id: 'twin-second', name: 'Twin Second', position: [-1150, 860, -3250], radius: 95, kind: 'twin', data: 10, deepPrize: 'alloy' },
   { id: 'emberfall', name: 'Emberfall', position: [3400, -300, -1800], radius: 155, kind: 'ember', data: 13, deepPrize: 'artifact' },
 ];
-
 export const SHIP_TUNING = {
   cruiseSpeed: 120,
   boostSpeed: 330,
@@ -57,7 +52,6 @@ export const SHIP_TUNING = {
   scanFuelCost: 1.2,
   collisionHullLoss: 6,
 };
-
 export const SURFACE_TUNING = {
   walkSpeed: 26,
   jetSpeed: 15,
@@ -66,7 +60,6 @@ export const SURFACE_TUNING = {
   stormWarningSeconds: 75,
   stormEscapeSeconds: 45,
 };
-
 export const COMBAT_TUNING = {
   flagshipHull: 100,
   flagshipCoreShare: 0.55,
@@ -84,7 +77,6 @@ export const COMBAT_TUNING = {
   jumpChargeSeconds: 45,
   negotiateMinFragments: 6,
 };
-
 export const INTERACT = {
   holdSeconds: 1.4,
   cooldownSeconds: 1.0,
@@ -92,7 +84,6 @@ export const INTERACT = {
   landMaxSpeed: 60,
   landBandPad: 170,
 };
-
 export const SCORING = {
   artifactPoints: 15,
   crystalPoints: 25,
@@ -103,7 +94,6 @@ export const SCORING = {
   sRankMinScore: 320,
   sRankMaxSeconds: 1500,
 };
-
 export const ACT_MOODS = [
   { key: 0xcfe8ff, fog: 0x061a38, exposure: 1.12, name: 'Departure' },
   { key: 0xe8f2f0, fog: 0x11242a, exposure: 1.02, name: 'The Wreck' },

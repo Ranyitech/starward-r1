@@ -1,6 +1,4 @@
-
 import * as THREE from 'three';
-
 function canvasTexture(width, height, painter, options = {}) {
   const c = document.createElement('canvas');
   c.width = width; c.height = height;
@@ -9,15 +7,56 @@ function canvasTexture(width, height, painter, options = {}) {
   const tex = new THREE.CanvasTexture(c);
   if (options.repeat) { tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(options.repeat[0], options.repeat[1]); }
   if (options.srgb !== false) tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
-
+const derivedCache = new WeakMap();
+export function deriveSurfaceMaps(tex, strength = 0.55) {
+  const hit = derivedCache.get(tex);
+  if (hit) return hit;
+  const src = tex.image;
+  const w = src.width, h = src.height;
+  const sctx = src.getContext('2d');
+  const data = sctx.getImageData(0, 0, w, h).data;
+  const lum = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) lum[i] = (data[i * 4] * 0.35 + data[i * 4 + 1] * 0.45 + data[i * 4 + 2] * 0.2) / 255;
+  const nCanvas = document.createElement('canvas'); nCanvas.width = w; nCanvas.height = h;
+  const nctx = nCanvas.getContext('2d');
+  const nImg = nctx.createImageData(w, h);
+  const rCanvas = document.createElement('canvas'); rCanvas.width = w; rCanvas.height = h;
+  const rctx = rCanvas.getContext('2d');
+  const rImg = rctx.createImageData(w, h);
+  const at = (x, y) => lum[((y + h) % h) * w + ((x + w) % w)];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const dx = (at(x - 1, y) - at(x + 1, y)) * strength * 2.2;
+    const dy = (at(x, y - 1) - at(x, y + 1)) * strength * 2.2;
+    const inv = 1 / Math.hypot(dx, dy, 1);
+    const o = (y * w + x) * 4;
+    nImg.data[o] = (dx * inv * 0.5 + 0.5) * 255;
+    nImg.data[o + 1] = (dy * inv * 0.5 + 0.5) * 255;
+    nImg.data[o + 2] = inv * 255;
+    nImg.data[o + 3] = 255;
+    const rough = Math.max(70, Math.min(245, 232 - lum[y * w + x] * 130));
+    rImg.data[o] = rImg.data[o + 1] = rImg.data[o + 2] = rough;
+    rImg.data[o + 3] = 255;
+  }
+  nctx.putImageData(nImg, 0, 0);
+  rctx.putImageData(rImg, 0, 0);
+  const mk = (cv) => {
+    const t = new THREE.CanvasTexture(cv);
+    t.wrapS = tex.wrapS; t.wrapT = tex.wrapT;
+    t.repeat.copy(tex.repeat);
+    t.anisotropy = 8;
+    return t;
+  };
+  const out = { normalMap: mk(nCanvas), roughnessMap: mk(rCanvas), normalScale: new THREE.Vector2(strength, strength) };
+  derivedCache.set(tex, out);
+  return out;
+}
 function seeded(seed) {
   let s = seed >>> 0;
   return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
 }
-
 export function hullTexture(registry = 'SV-KESTREL', accent = '#ff7a2a') {
   return canvasTexture(1024, 512, (ctx, w, h) => {
     const rnd = seeded(11);
@@ -54,7 +93,6 @@ export function hullTexture(registry = 'SV-KESTREL', accent = '#ff7a2a') {
     ctx.fillText('07', 880, 240);
   }, { repeat: [1, 1] });
 }
-
 export function scarredHullTexture() {
   return canvasTexture(1024, 512, (ctx, w, h) => {
     const rnd = seeded(47);
@@ -87,7 +125,6 @@ export function scarredHullTexture() {
     ctx.fillText('REDJAW', 560, 420);
   });
 }
-
 export function stationTexture(seedBase = 23) {
   return canvasTexture(1024, 256, (ctx, w, h) => {
     const rnd = seeded(seedBase);
@@ -109,7 +146,6 @@ export function stationTexture(seedBase = 23) {
     ctx.fillStyle = 'rgba(255,190,90,0.9)'; ctx.fillRect(0, h - 14, w, 5);
   }, { repeat: [6, 1] });
 }
-
 export function stationEmissiveTexture(seedBase = 23) {
   return canvasTexture(1024, 256, (ctx, w, h) => {
     const rnd = seeded(seedBase);
@@ -125,7 +161,6 @@ export function stationEmissiveTexture(seedBase = 23) {
     ctx.fillStyle = 'rgba(255,170,70,1)'; ctx.fillRect(0, h - 14, w, 5);
   }, { repeat: [6, 1] });
 }
-
 const PLANET_PAINTERS = {
   terra(ctx, w, h, rnd) {
     ctx.fillStyle = '#1d5f9e'; ctx.fillRect(0, 0, w, h);
@@ -187,7 +222,6 @@ const PLANET_PAINTERS = {
     for (let i = 0; i < 18; i++) { blob(ctx, rnd() * w, rnd() * h, 6 + rnd() * 26, 'rgba(255,170,120,0.30)', rnd); }
   },
 };
-
 function blob(ctx, x, y, r, style, rnd) {
   ctx.fillStyle = style;
   ctx.beginPath();
@@ -200,20 +234,16 @@ function blob(ctx, x, y, r, style, rnd) {
   }
   ctx.fill();
 }
-
 export function planetTexture(kind, seed = 7) {
   const painter = PLANET_PAINTERS[kind] || PLANET_PAINTERS.terra;
-  return canvasTexture(512, 256, (ctx, w, h) => painter(ctx, w, h, seeded(seed)));
+  return canvasTexture(1024, 512, (ctx, w, h) => painter(ctx, w, h, seeded(seed)));
 }
-
 const photoLoader = new THREE.TextureLoader();
 export function photoSwap(tex, url) {
   photoLoader.load(url, (loaded) => { tex.image = loaded.image; tex.needsUpdate = true; }, undefined, () => {});
   return tex;
 }
-
 const PLANET_PHOTOS = { terra: 'earth', ice: 'pluto', scarred: 'mars', lava: 'venus_surface', mist: 'uranus', silent: 'mercury', twin: 'jupiter', jupiter: 'jupiter', saturn: 'saturn', ember: 'venus_atmosphere', crystal: 'neptune' };
-
 export function planetSurfaceTexture(kind, seed = 7) {
   const fallbackKind = (kind === 'jupiter' || kind === 'saturn') ? 'twin' : kind;
   const tex = planetTexture(fallbackKind, seed);
@@ -222,7 +252,6 @@ export function planetSurfaceTexture(kind, seed = 7) {
   if (name) photoSwap(tex, `assets/${name}.jpg`);
   return tex;
 }
-
 export function saturnRingTexture() {
   const tex = canvasTexture(1024, 64, (ctx, w, h) => {
     const rnd = seeded(19);
@@ -235,7 +264,6 @@ export function saturnRingTexture() {
   });
   return photoSwap(tex, 'assets/saturn_ring.png');
 }
-
 export function starfieldTexture() {
   const tex = canvasTexture(2048, 1024, (ctx, w, h) => {
     const rnd = seeded(1234);
@@ -264,15 +292,13 @@ export function starfieldTexture() {
   tex.wrapS = THREE.RepeatWrapping;
   return photoSwap(tex, 'assets/stars.jpg');
 }
-
 export function cloudTexture(seed = 31) {
-  return canvasTexture(512, 256, (ctx, w, h) => {
+  return canvasTexture(1024, 512, (ctx, w, h) => {
     const rnd = seeded(seed);
     ctx.clearRect(0, 0, w, h);
-    for (let i = 0; i < 90; i++) { blob(ctx, rnd() * w, rnd() * h, 10 + rnd() * 46, `rgba(255,255,255,${0.05 + rnd() * 0.16})`, rnd); }
+    for (let i = 0; i < 150; i++) { blob(ctx, rnd() * w, rnd() * h, 16 + rnd() * 80, `rgba(255,255,255,${0.05 + rnd() * 0.16})`, rnd); }
   });
 }
-
 export function glowTexture(inner = 'rgba(255,255,255,1)', outer = 'rgba(255,255,255,0)') {
   return canvasTexture(128, 128, (ctx, w, h) => {
     const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
@@ -280,7 +306,6 @@ export function glowTexture(inner = 'rgba(255,255,255,1)', outer = 'rgba(255,255
     ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
   }, { srgb: true });
 }
-
 export function nebulaTexture(hueA = '#1c4d8f', hueB = '#7a4fd0', seed = 53) {
   return canvasTexture(256, 256, (ctx, w, h) => {
     const rnd = seeded(seed);
@@ -303,22 +328,105 @@ export function nebulaTexture(hueA = '#1c4d8f', hueB = '#7a4fd0', seed = 53) {
     ctx.globalCompositeOperation = 'source-over';
   });
 }
-
-export function groundTexture() {
+export function rockTexture() {
   return canvasTexture(512, 512, (ctx, w, h) => {
-    const rnd = seeded(97);
-    ctx.fillStyle = '#4c3862'; ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 240; i++) {
-      ctx.fillStyle = `rgba(${90 + rnd() * 70 | 0},${64 + rnd() * 50 | 0},${120 + rnd() * 60 | 0},0.35)`;
-      ctx.fillRect(rnd() * w, rnd() * h, 3 + rnd() * 30, 2 + rnd() * 12);
+    const rnd = seeded(271);
+    ctx.fillStyle = '#877a6b'; ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 300; i++) {
+      ctx.fillStyle = `rgba(${100 + rnd() * 70 | 0},${88 + rnd() * 58 | 0},${70 + rnd() * 46 | 0},0.32)`;
+      ctx.fillRect(rnd() * w, rnd() * h, 3 + rnd() * 42, 2 + rnd() * 20);
     }
-    for (let i = 0; i < 130; i++) { ctx.fillStyle = `rgba(215,175,255,${0.25 + rnd() * 0.5})`; ctx.fillRect(rnd() * w, rnd() * h, 2, 2); }
-    for (let i = 0; i < 26; i++) { blob(ctx, rnd() * w, rnd() * h, 10 + rnd() * 36, 'rgba(255,180,130,0.13)', rnd); }
-  }, { repeat: [10, 10] });
+    for (let i = 0; i < 46; i++) { blob(ctx, rnd() * w, rnd() * h, 12 + rnd() * 44, `rgba(52,44,36,${0.10 + rnd() * 0.16})`, rnd); }
+    for (let i = 0; i < 30; i++) {
+      const x = rnd() * w, y = rnd() * h, r = 5 + rnd() * 17;
+      const g = ctx.createRadialGradient(x, y, r * 0.2, x, y, r);
+      g.addColorStop(0, 'rgba(28,22,17,0.55)');
+      g.addColorStop(0.75, 'rgba(40,33,26,0.28)');
+      g.addColorStop(0.92, 'rgba(196,178,152,0.35)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    }
+    for (let i = 0; i < 1500; i++) {
+      ctx.fillStyle = `rgba(${140 + rnd() * 90 | 0},${125 + rnd() * 75 | 0},${100 + rnd() * 60 | 0},${0.15 + rnd() * 0.3})`;
+      ctx.fillRect(rnd() * w, rnd() * h, 1.6, 1.6);
+    }
+  }, { repeat: [1, 1] });
 }
 
-export function suitTexture() {
+export function accretionTexture() {
+  return canvasTexture(512, 512, (ctx, w, h) => {
+    const rnd = seeded(7331);
+    const cx = 256, cy = 256;
+    const g = ctx.createRadialGradient(cx, cy, 86, cx, cy, 252);
+    g.addColorStop(0, 'rgba(255,238,205,0.98)');
+    g.addColorStop(0.22, 'rgba(255,198,112,0.82)');
+    g.addColorStop(0.52, 'rgba(233,122,52,0.55)');
+    g.addColorStop(0.82, 'rgba(146,56,30,0.25)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 230; i++) {
+      const r0 = 92 + rnd() * 152;
+      const a0 = rnd() * Math.PI * 2;
+      const sweep = 0.3 + rnd() * 1.1;
+      const heat = 1 - (r0 - 92) / 158;
+      const cr = 255, cg = 170 + heat * 70 | 0, cb = 70 + heat * 130 | 0;
+      ctx.strokeStyle = `rgba(${cr},${cg},${cb},${0.10 + rnd() * 0.30})`;
+      ctx.lineWidth = 0.8 + rnd() * 3.4;
+      ctx.beginPath(); ctx.arc(cx, cy, r0, a0, a0 + sweep); ctx.stroke();
+    }
+    for (let i = 0; i < 60; i++) {
+      const r0 = 96 + rnd() * 140;
+      const a0 = rnd() * Math.PI * 2;
+      ctx.strokeStyle = `rgba(60,26,14,${0.10 + rnd() * 0.22})`;
+      ctx.lineWidth = 1 + rnd() * 4;
+      ctx.beginPath(); ctx.arc(cx, cy, r0, a0, a0 + 0.4 + rnd() * 0.8); ctx.stroke();
+    }
+    for (let i = 0; i < 900; i++) {
+      const ang = rnd() * Math.PI * 2, rr = 92 + rnd() * 156;
+      ctx.fillStyle = `rgba(255,${190 + rnd() * 60 | 0},${120 + rnd() * 100 | 0},${0.12 + rnd() * 0.3})`;
+      ctx.fillRect(cx + Math.cos(ang) * rr, cy + Math.sin(ang) * rr, 1.6, 1.6);
+    }
+    ctx.strokeStyle = 'rgba(255,246,224,0.95)';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.arc(cx, cy, 92, 0, 7); ctx.stroke();
+  });
+}
+
+export function photonRingTexture() {
   return canvasTexture(256, 256, (ctx, w, h) => {
+    const cx = 128, cy = 128;
+    const ring = (r, lw, style) => { ctx.strokeStyle = style; ctx.lineWidth = lw; ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.stroke(); };
+    ring(96, 30, 'rgba(255,196,110,0.10)');
+    ring(96, 15, 'rgba(255,220,160,0.28)');
+    ring(96, 6, 'rgba(255,246,226,0.95)');
+    ring(96, 2, 'rgba(255,255,255,1)');
+  });
+}
+
+export function groundTexture() {
+  return canvasTexture(1024, 1024, (ctx, w, h) => {
+    const rnd = seeded(97);
+    ctx.fillStyle = '#4c3862'; ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 420; i++) {
+      ctx.fillStyle = `rgba(${90 + rnd() * 70 | 0},${64 + rnd() * 50 | 0},${120 + rnd() * 60 | 0},0.35)`;
+      ctx.fillRect(rnd() * w, rnd() * h, 4 + rnd() * 46, 3 + rnd() * 18);
+    }
+    for (let i = 0; i < 900; i++) {
+      ctx.fillStyle = `rgba(${120 + rnd() * 90 | 0},${90 + rnd() * 70 | 0},${160 + rnd() * 70 | 0},${0.12 + rnd() * 0.25})`;
+      ctx.fillRect(rnd() * w, rnd() * h, 1.6, 1.6);
+    }
+    for (let i = 0; i < 260; i++) { ctx.fillStyle = `rgba(215,175,255,${0.25 + rnd() * 0.5})`; ctx.fillRect(rnd() * w, rnd() * h, 2.4, 2.4); }
+    for (let i = 0; i < 40; i++) { blob(ctx, rnd() * w, rnd() * h, 14 + rnd() * 52, 'rgba(255,180,130,0.13)', rnd); }
+    for (let i = 0; i < 60; i++) { blob(ctx, rnd() * w, rnd() * h, 3 + rnd() * 9, 'rgba(30,20,48,0.28)', rnd); }
+  }, { repeat: [10, 10] });
+}
+export function suitTexture() {
+  return canvasTexture(512, 512, (rawCtx, w, h) => {
+    const ctx = rawCtx;
+    ctx.scale(2, 2);
+    w = 256; h = 256;
     const rnd = seeded(3);
     ctx.fillStyle = '#e8edf2'; ctx.fillRect(0, 0, w, h);
     ctx.strokeStyle = 'rgba(90,105,125,0.5)'; ctx.lineWidth = 2;

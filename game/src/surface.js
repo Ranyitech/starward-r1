@@ -1,11 +1,10 @@
-
 import * as THREE from 'three';
 import { SURFACE_TUNING } from './config.js';
 import { buildAstronaut } from './models.js';
 import { held, axis, updateInteract } from './input.js';
 import { Sfx } from './audio.js';
 import { toast } from './hud.js';
-
+import { collectFX } from './particles.js';
 export const Surface = {
   active: false,
   astronaut: null,
@@ -19,10 +18,8 @@ export const Surface = {
   collectHold: 0,
   time: 0,
 };
-
 const _camTarget = new THREE.Vector3();
 export const SURFACE_OFFSET_Y = -9000;
-
 export function enterSurface(scene, parts) {
   if (!Surface.astronaut) {
     Surface.astronaut = buildAstronaut();
@@ -38,23 +35,19 @@ export function enterSurface(scene, parts) {
   Surface.time = 0;
   return Surface;
 }
-
 export function exitSurface() {
   Surface.active = false;
   if (Surface.astronaut) Surface.astronaut.visible = false;
 }
-
 export function currentCore(parts) {
   if (Surface.resonanceIndex >= parts.cores.length) return null;
   return parts.cores[Surface.resonanceIndex];
 }
-
 export function updateSurface(dt, camera, parts, state, events) {
   if (!Surface.active || !Surface.astronaut) return;
   Surface.time += dt;
   const T = SURFACE_TUNING;
   const a = Surface.astronaut;
-
   const mx = axis(['KeyA'], ['KeyD']);
   const mz = axis(['KeyW'], ['KeyS']); // W gives mz=-1: forward on the field is -Z
   const moving = mx !== 0 || mz !== 0;
@@ -79,7 +72,6 @@ export function updateSurface(dt, camera, parts, state, events) {
   if (Surface.pos.y < groundY) { Surface.pos.y = groundY; Surface.velY = 0; }
   const rr = Math.hypot(Surface.pos.x, Surface.pos.z);
   if (rr > 195) { Surface.pos.x *= 195 / rr; Surface.pos.z *= 195 / rr; }
-
   a.position.set(Surface.pos.x, Surface.pos.y, Surface.pos.z);
   a.rotation.y = Surface.facing;
   const swing = moving ? Math.sin(Surface.walkPhase) * 0.55 : 0;
@@ -90,11 +82,9 @@ export function updateSurface(dt, camera, parts, state, events) {
   const jetting = Surface.pos.y > groundY + 0.1;
   a.userData.jetGlowL.material.opacity = jetting ? 0.8 : 0;
   a.userData.jetGlowR.material.opacity = jetting ? 0.8 : 0;
-
   _camTarget.set(Surface.pos.x, Surface.pos.y + SURFACE_OFFSET_Y + 6.5, Surface.pos.z + 13.5);
   camera.position.lerp(_camTarget, 1 - Math.exp(-dt * 4.5));
   camera.lookAt(Surface.pos.x, Surface.pos.y + SURFACE_OFFSET_Y + 2.4, Surface.pos.z - 10);
-
   const core = currentCore(parts);
   parts.cores.forEach((c, i) => {
     const isLit = i === Surface.resonanceIndex && !c.collected;
@@ -111,6 +101,7 @@ export function updateSurface(dt, camera, parts, state, events) {
         if (Surface.collectHold > 0.8) {
           Surface.collectHold = 0;
           core.collected = true;
+          collectFX(core.group.position, { surface: true, color: 0xb78cff });
           Surface.coresCollected += 1;
           Surface.resonanceIndex += 1;
           Sfx.collect();
@@ -124,18 +115,17 @@ export function updateSurface(dt, camera, parts, state, events) {
       } else Surface.collectHold = 0;
     }
   }
-
   for (const shard of parts.shards) {
     if (shard.collected) continue;
     shard.group.rotation.y += dt * 0.8;
     if (horizontalDist(Surface.pos, shard.group.position) < T.collectRange && held('KeyE')) {
       shard.collected = true;
+      collectFX(shard.group.position, { surface: true, color: 0xd8b4ff });
       shard.group.visible = false;
       Sfx.collect();
       events.onShardCollected(shard);
     }
   }
-
   for (const beast of parts.beasts) {
     const b = beast.group;
     if (beast.state === 'amble') {
@@ -158,7 +148,6 @@ export function updateSurface(dt, camera, parts, state, events) {
       if (beast.fleeTime <= 0) { beast.state = 'amble'; beast.home.set(b.position.x, 0, b.position.z); }
     }
   }
-
   if (Surface.storm.active) {
     Surface.storm.timeLeft -= dt;
     events.onStormTick(Surface.storm.timeLeft);
@@ -169,7 +158,6 @@ export function updateSurface(dt, camera, parts, state, events) {
       events.onStormCaught();
     }
   }
-
   const landerPos = parts.lander.position;
   const nearLander = horizontalDist(Surface.pos, landerPos) < 11;
   if (nearLander) {
@@ -180,7 +168,6 @@ export function updateSurface(dt, camera, parts, state, events) {
     updateInteract(dt, false);
   }
 }
-
 function horizontalDist(a, b) {
   return Math.hypot(a.x - b.x, a.z - b.z);
 }

@@ -1,25 +1,23 @@
-
 import * as THREE from 'three';
 import { ANCHORS, PLANETS, PALETTE, INTERACT, COMBAT_TUNING, ACT_MOODS, SCORING } from './config.js';
-import { createRenderer, attachEnvironment, buildPipeline, renderFrame, RenderState } from './render.js';
-import { buildWorld, animateWorld, World } from './world.js';
+import { createRenderer, attachEnvironment, buildPipeline, renderFrame, RenderState, updateQuality, updateLights, setMotionBlur } from './render.js';
+import { buildWorld, animateWorld, World, updateSunShadow } from './world.js';
+import { initParticles, updateParticles, collectFX, attachStreakCamera } from './particles.js';
 import { initInput, held, pollTap, updateInteract } from './input.js';
 import { initAudio, setMuted, playLullaby, Sfx } from './audio.js';
 import {
   initHud, updateShipStats, setObjective, setHeading, setPrompt, setRouteLine,
-  setSpeedPod, setWeapons, setCoords, logDiscovery, showDiscoveryCard, toast, Dialogue, drawRadar,
+  setSpeedPod, setWeapons, setCoords, logDiscovery, showDiscoveryCard, toast, Dialogue, drawRadar, setSurfaceLine,
 } from './hud.js';
-import { startAmbush, updateCombat, negotiationAvailable, resolveNegotiated, cleanupCombat, Combat } from './combat.js';
+import { startAmbush, updateCombat, updateFreeWeapons, negotiationAvailable, resolveNegotiated, cleanupCombat, Combat } from './combat.js';
 import { enterSurface, exitSurface, updateSurface, currentCore, Surface, SURFACE_OFFSET_Y } from './surface.js';
 import { buildBeacon, setBeaconTarget, updateBeacon, hideNavMarker } from './beacon.js';
 import { initShip, updateShip, updateChaseCamera, Ship, shipForward } from './ship.js';
 import { updateScan, findScanTarget, Scan } from './survey.js';
 import { SCRIPTS, FRAGMENTS, fragmentById, REFITS } from './story.js';
 import { setupShot } from './shots.js';
-
 const params = new URLSearchParams(location.search);
 const shotMode = params.get('shot');
-
 export const Game = {
   mode: 'boot', // boot | title | space | docked | surface | ended
   act: 0,
@@ -37,7 +35,6 @@ export const Game = {
   towCooldown: 0,
   damageFlashAt: 0,
 };
-
 function freshState() {
   return {
     hull: 100, hullMax: 100, shield: 50, shieldMax: 50, fuel: 100, fuelMax: 100,
@@ -47,7 +44,6 @@ function freshState() {
     flagshipOutcome: null, ending: null, lastDamageAt: -99, tuning: null,
   };
 }
-
 function computeTuning(state) {
   const t = {
     cruiseSpeed: 120, boostSpeed: 330,
@@ -63,7 +59,6 @@ function computeTuning(state) {
   if (state.mods.has('quiet-drive')) t.cruiseFuelPerSecond *= 0.5;
   return t;
 }
-
 function applyRefit(state, id) {
   state.mods.add(id);
   if (id === 'shield-weave') { state.shieldMax += 30; state.shield = state.shieldMax; }
@@ -72,17 +67,14 @@ function applyRefit(state, id) {
   if (id === 'missile-racks') state.missiles += 6;
   state.tuning = computeTuning(state);
 }
-
 const v3 = (arr) => new THREE.Vector3(arr[0], arr[1], arr[2]);
 const el = (id) => document.getElementById(id);
-
 async function boot() {
   initInput();
   initHud();
   const state = freshState();
   state.tuning = computeTuning(state);
   Game.state = state;
-
   const canvasHost = el('game-canvas-host');
   let canvas = document.createElement('canvas');
   canvas.id = 'game-canvas';
@@ -101,7 +93,6 @@ async function boot() {
   }
   el('backend-badge').textContent = `renderer: ${RenderState.backend}${RenderState.usingPost ? '' : ''}`;
   if (shotMode) el('backend-badge').style.display = 'none'; // no debug badge in staged screenshots
-
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(PALETTE.deepSpace);
   scene.fog = new THREE.FogExp2(ACT_MOODS[0].fog, 0.000011);
@@ -112,9 +103,10 @@ async function boot() {
   buildWorld(scene);
   buildPipeline(renderer, scene, camera);
   buildBeacon(scene);
+  initParticles(scene, World.surface, World.gate);
+  attachStreakCamera(scene, Game.camera);
   initShip(World.ship, v3(ANCHORS.headquarters.position).add(new THREE.Vector3(120, 40, 420)), -2.2);
   applyMood(0);
-
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
@@ -128,7 +120,6 @@ async function boot() {
     initAudio();
     if (e.code === 'Space') Dialogue.advance();
   });
-
   Dialogue.onEvent((ev) => {
     if (ev.type === 'choice') {
       if (ev.flag === 'trust') { Game.state.flags.trust = true; }
@@ -137,7 +128,6 @@ async function boot() {
       if (ev.flag === 'echoRest') { Game.state.flags.echoRest = true; Game.state.flags.trueGateCoords = true; }
     }
   });
-
   if (shotMode) {
     Game.mode = 'space';
     setupShot(shotMode, Game, World);
@@ -149,10 +139,10 @@ async function boot() {
   exposeHooks();
   requestAnimationFrame(loop);
 }
-
 export function startGame() {
   if (Game.mode !== 'title') return;
   initAudio();
+  document.body.classList.add('playing');
   el('title-screen').classList.remove('visible');
   Game.mode = 'space';
   Game.startedAt = performance.now();
@@ -161,7 +151,6 @@ export function startGame() {
   Dialogue.play(SCRIPTS.intro);
   logDiscovery('Distress signal logged — Farwatch carrier wave.', 'story');
 }
-
 function noteRenderError() {
   Game.fatalRenderErrors += 1;
   if (Game.fatalRenderErrors > 4 && RenderState.backend === 'webgpu' && !sessionStorage.getItem('starward-forcegl')) {
@@ -169,7 +158,6 @@ function noteRenderError() {
     location.search = `?forcegl=1${shotMode ? `&shot=${shotMode}` : ''}`;
   }
 }
-
 function applyMood(act) {
   const mood = ACT_MOODS[act];
   if (!mood || !Game.scene) return;
@@ -178,14 +166,12 @@ function applyMood(act) {
   Game.scene.fog.color.setHex(mood.fog);
   if (RenderState.renderer) RenderState.renderer.toneMappingExposure = mood.exposure;
 }
-
 function setStage(stage) {
   Game.stage = stage;
   const actFor = { 'to-buoy': 0, 'to-anchorage': 0, 'to-wreck': 1, 'to-vesper': 2, surface: 2, ambush: 3, 'to-gate': 4, 'gate-final': 4, ended: 4 };
   if (actFor[stage] !== undefined) applyMood(actFor[stage]);
   refreshObjectiveAndBeacon();
 }
-
 function refreshObjectiveAndBeacon() {
   const s = Game.state;
   const stage = Game.stage;
@@ -234,7 +220,6 @@ function refreshObjectiveAndBeacon() {
   setObjective(actNames[actIdx] || '', objective);
   if (target) setBeaconTarget(target); else setBeaconTarget(null);
 }
-
 export function gainFragment(id) {
   const s = Game.state;
   if (s.fragments.has(id)) return;
@@ -246,7 +231,6 @@ export function gainFragment(id) {
   }
   Sfx.collect();
 }
-
 function openTrade(stationName) {
   Game.mode = 'docked';
   Game.dockedAt = stationName;
@@ -282,7 +266,6 @@ function wireTradeButtons() {
     }
   });
 }
-
 function maybeShowRefit(act) {
   if (Game.refitsShown.has(act)) return;
   const entry = REFITS.find((r) => r.act === act);
@@ -308,8 +291,8 @@ function maybeShowRefit(act) {
   Game.mode = 'refit';
   panel.classList.add('visible');
 }
-
 function onScanComplete(target, quality) {
+  collectFX(target.position, { color: 0xffd98a });
   const s = Game.state;
   s.fuel = Math.max(0, s.fuel - 1.2);
   const bonus = Math.round(quality * 6);
@@ -358,7 +341,6 @@ function onScanComplete(target, quality) {
     gainFragment('frag-pod');
   }
 }
-
 function onPlayerDamage(amount) {
   const s = Game.state;
   s.lastDamageAt = Game.clock;
@@ -375,7 +357,6 @@ function onPlayerDamage(amount) {
   }
   World.ship.userData.shield.visible = s.shield > 0 && Game.stage === 'ambush';
 }
-
 function onShipDestroyed() {
   const s = Game.state;
   toast('The Kestrel breaks up — a Union tug fishes you out of the dark.', 5);
@@ -387,7 +368,6 @@ function onShipDestroyed() {
   World.ship.position.copy(v3(ANCHORS.headquarters.position)).add(new THREE.Vector3(120, 40, 420));
   Ship.speed = 40;
 }
-
 function onFlagshipResolved(outcome) {
   const s = Game.state;
   s.flagshipOutcome = outcome;
@@ -425,7 +405,6 @@ function onFlagshipResolved(outcome) {
   }
   cleanupCombat(Game.scene);
 }
-
 function hailRedjaw() {
   const s = Game.state;
   if (!negotiationAvailable(s)) {
@@ -454,7 +433,6 @@ function hailRedjaw() {
     if (ev.type === 'choice' && ev.flag === 'allyRedjaw') s.flags.redjawAlly = true;
   });
 }
-
 function gateDecision() {
   const s = Game.state;
   if (s.crystals < 3) {
@@ -481,7 +459,6 @@ function gateDecision() {
     if (ev.type === 'choice' && ev.flag === 'endingClose') s.flags.endingClose = true;
   });
 }
-
 export function computeScore() {
   const s = Game.state;
   const score = Math.floor(s.data)
@@ -497,7 +474,6 @@ export function computeScore() {
   else if (score >= 160) rank = 'B';
   return { score, rank };
 }
-
 function showEndScreen() {
   const s = Game.state;
   const { score, rank } = computeScore();
@@ -516,7 +492,6 @@ function showEndScreen() {
     Game.mode = 'space';
   }, { once: true });
 }
-
 function updateSpace(dt) {
   const s = Game.state;
   const shipGroup = World.ship;
@@ -534,17 +509,14 @@ function updateSpace(dt) {
   }
   void effectiveDt;
   updateChaseCamera(Game.camera, dt);
-
   if (Game.clock - s.lastDamageAt > COMBAT_TUNING.shieldRegenDelay && s.shield < s.shieldMax) {
     s.shield = Math.min(s.shieldMax, s.shield + COMBAT_TUNING.shieldRegenRate * dt);
   }
-
   if (Game.stage === 'to-wreck' && !Game.wreckGreeted && shipGroup.position.distanceTo(v3(ANCHORS.wreck.position)) < 620) {
     Game.wreckGreeted = true;
     Dialogue.play(SCRIPTS.wreckArrival);
     refreshObjectiveAndBeacon();
   }
-
   let interactTarget = null;
   const pos = shipGroup.position;
   const distHQ = pos.distanceTo(v3(ANCHORS.headquarters.position));
@@ -579,7 +551,6 @@ function updateSpace(dt) {
   } else {
     updateInteract(dt, false);
   }
-
   let prompt = '';
   const scanTarget = findScanTarget(pos, World, s);
   if (scanning.scanning) prompt = 'Tuning… hold E, align the waveform with A/D';
@@ -590,7 +561,6 @@ function updateSpace(dt) {
   else if (interactTarget === 'gate') prompt = Game.stage === 'gate-final' ? 'Hold F — the Gate cradle' : 'Hold F — approach the Gate';
   else if (Game.stage === 'ambush' && negotiationAvailable(s)) prompt = 'Press N — hail Redjaw';
   setPrompt(prompt);
-
   if (Game.stage === 'ambush-pending') {
     Game.stage = 'ambush';
     refreshObjectiveAndBeacon();
@@ -615,9 +585,10 @@ function updateSpace(dt) {
     });
     World.ship.userData.shield.visible = s.shield > 0;
   }
-
+  if (Game.stage !== 'ambush') {
+    updateFreeWeapons(dt, Game.scene, shipGroup, shipForward(new THREE.Vector3()), s);
+  }
   if (Game.stage === 'ambush' && Combat.active && pollTap('KeyN')) hailRedjaw();
-
   Game.towCooldown = Math.max(0, Game.towCooldown - dt);
   if (s.fuel <= 0 && Ship.speed < 34 && Game.towCooldown <= 0 && !Dialogue.isPlaying()) {
     Game.towCooldown = 25;
@@ -626,7 +597,6 @@ function updateSpace(dt) {
     toast('Union tow recovered the Kestrel: +35 fuel, −10 data salvage fee.', 4);
     logDiscovery('Tow rescue: +35 fuel, −10 data.', 'danger');
   }
-
   updateShipStats(s);
   setWeapons({ missiles: s.missiles, lockState: undefined });
   setCoords(pos.x, pos.y, pos.z);
@@ -634,12 +604,10 @@ function updateSpace(dt) {
   setHeading(shotMode ? `HDG ${headingText()}` : `HDG ${headingText()} · ${RenderState.backend.toUpperCase()}`);
   drawRadarHud();
 }
-
 function headingText() {
   const deg = ((THREE.MathUtils.radToDeg(Ship.yaw) % 360) + 360) % 360;
   return `${String(Math.round(deg)).padStart(3, '0')}°`;
 }
-
 function drawRadarHud() {
   if (Game.mode === 'surface') {
     const parts = World.surfaceParts;
@@ -662,9 +630,9 @@ function drawRadarHud() {
   if (Combat.flagship) add(Combat.flagship.position, '#ff4d4d', true);
   drawRadar(World.ship.position, Ship.yaw, blips);
 }
-
 function landOnVesper() {
   Game.mode = 'surface';
+  document.body.classList.add('surface');
   setStage('surface');
   World.space.visible = false;
   World.surface.visible = true;
@@ -674,8 +642,8 @@ function landOnVesper() {
   playLullaby('crystal');
   refreshObjectiveAndBeacon();
 }
-
 function leaveSurface() {
+  document.body.classList.remove('surface');
   exitSurface();
   World.surface.visible = false;
   World.space.visible = true;
@@ -692,7 +660,6 @@ function leaveSurface() {
   }
   refreshObjectiveAndBeacon();
 }
-
 function updateSurfaceMode(dt) {
   const s = Game.state;
   updateSurface(dt, Game.camera, World.surfaceParts, s, {
@@ -722,11 +689,18 @@ function updateSurfaceMode(dt) {
   updateShipStats(s);
   setSpeedPod({ speed: 0, clockSeconds: Game.clock, surveyDone: s.surveys, surveyTotal: 18 });
   setCoords(Math.round(Surface.pos.x), Math.round(Surface.pos.y), Math.round(Surface.pos.z));
+  setSurfaceLine(Surface.storm && Surface.storm.active
+    ? `O2 NOMINAL · CRYSTAL STORM ${Math.ceil(Surface.storm.timeLeft)}s — REACH THE LANDER`
+    : `O2 NOMINAL · CORES ${Surface.coresCollected}/3 · SUIT INTEGRITY 100%`);
   drawRadarHud();
   const astroWorld = Surface.pos.clone().add(new THREE.Vector3(0, SURFACE_OFFSET_Y, 0));
   updateBeacon(dt, Game.camera, astroWorld);
 }
-
+const _focusVec = new THREE.Vector3();
+const _surfOffVec = new THREE.Vector3(0, SURFACE_OFFSET_Y, 0);
+const _nv = new THREE.Vector3();
+const _backVec = new THREE.Vector3();
+const _nozzles = [];
 let lastTime = performance.now();
 function loop(now) {
   requestAnimationFrame(loop);
@@ -759,6 +733,24 @@ function loop(now) {
   }
   if (pollTap('KeyM')) { Game.state.flags.muted = !Game.state.flags.muted; setMuted(Game.state.flags.muted); toast(Game.state.flags.muted ? 'Sound off' : 'Sound on', 1.5); }
   if (pollTap('Tab')) toggleCodex();
+  const surfMode = Game.mode === 'surface';
+  const focusPos = surfMode ? _focusVec.copy(Surface.pos).add(_surfOffVec) : World.ship.position;
+  updateSunShadow(focusPos, surfMode ? 230 : 260);
+  const throttle01 = Math.min(1.2, Ship.speed / 300 + (Ship.boostFactor || 0) * 0.35);
+  const coreNow = World.surfaceParts ? currentCore(World.surfaceParts) : null;
+  updateLights(dt, { throttle01, surfaceMode: surfMode, crystalLocalPos: coreNow && !coreNow.collected ? coreNow.group.position : null });
+  _nozzles.length = 0;
+  if (World.ship) for (const e of World.ship.userData.engines) { e.disc.getWorldPosition(_nv); _nozzles.push(_nv.clone()); }
+  shipForward(_backVec).multiplyScalar(-1);
+  updateParticles(dt, {
+    camera: Game.camera, focus: focusPos,
+    spaceMode: Game.mode === 'space' || Game.mode === 'ended' || Game.mode === 'docked' || Game.mode === 'refit',
+    nozzles: _nozzles, throttle01, boost: Ship.boostFactor || 0, backward: _backVec, shipVel: Ship.velocity,
+    missiles: Combat.missiles,
+    scanning: !!Scan.active, scanPos: Scan.active ? Scan.active.target.position : null,
+  });
+  updateQuality(dt, shotMode ? 'high' : null);
+  setMotionBlur(Math.pow(Ship.boostFactor || 0, 0.75));
   try {
     renderFrame(Game.scene, Game.camera);
   } catch (err) {
@@ -766,7 +758,6 @@ function loop(now) {
     noteRenderError();
   }
 }
-
 function toggleCodex() {
   const panel = el('codex-panel');
   const open = panel.classList.toggle('visible');
@@ -778,7 +769,6 @@ function toggleCodex() {
     }).join('');
   }
 }
-
 function exposeHooks() {
   window.__starward = {
     Game, World, Ship, Dialogue, Surface, Combat, Scan,
@@ -803,6 +793,5 @@ function exposeHooks() {
     score: () => computeScore(),
   };
 }
-
 wireTradeButtons();
 boot();

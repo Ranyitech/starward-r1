@@ -1,13 +1,10 @@
-
 const LULLABY = [392.0, 440.0, 523.25, 440.0, 392.0, 329.63, 293.66, 329.63];
-
 export const AudioSys = {
   ctx: null,
   master: null,
   muted: false,
   lullabyTimer: null,
 };
-
 export function initAudio() {
   if (AudioSys.ctx) return;
   try {
@@ -19,12 +16,10 @@ export function initAudio() {
     console.warn('audio unavailable', err);
   }
 }
-
 export function setMuted(m) {
   AudioSys.muted = m;
   if (AudioSys.master) AudioSys.master.gain.value = m ? 0 : 0.5;
 }
-
 function tone({ freq = 440, freqEnd = null, dur = 0.2, type = 'sine', gain = 0.2, delay = 0, noise = 0 }) {
   if (!AudioSys.ctx || AudioSys.muted) return;
   const ctx = AudioSys.ctx;
@@ -51,7 +46,6 @@ function tone({ freq = 440, freqEnd = null, dur = 0.2, type = 'sine', gain = 0.2
     src.start(t0);
   }
 }
-
 export function playLullaby(style = 'full') {
   if (!AudioSys.ctx) return;
   const styles = {
@@ -75,7 +69,6 @@ export function playLullaby(style = 'full') {
     tone({ freq: LULLABY[0] / 2, dur: 2.4, type: 'sine', gain: 0.1, delay: 7 * st.step });
   }
 }
-
 export const Sfx = {
   laser() { tone({ freq: 880, freqEnd: 220, dur: 0.12, type: 'sawtooth', gain: 0.08 }); },
   enemyLaser() { tone({ freq: 520, freqEnd: 160, dur: 0.14, type: 'sawtooth', gain: 0.06 }); },

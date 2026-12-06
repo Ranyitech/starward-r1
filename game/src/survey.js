@@ -1,18 +1,13 @@
-// survey.js: the frequency-tuning scanner — hold E in range and steer the receiver with A/D to hold the waveform aligned; alignment feeds decode progress and the data bonus.
-
 import { held } from './input.js';
 import { setScanPanel } from './hud.js';
 import { Sfx } from './audio.js';
 import { PLANETS } from './config.js';
-
 export const Scan = {
   active: null,
   completedCount: 0,
 };
-
 const PLANET_SCAN_RANGE = 430;
 const OBJECT_SCAN_RANGE = 110;
-
 export function findScanTarget(shipPos, world, state) {
   let best = null;
   const consider = (candidate) => {
@@ -31,11 +26,9 @@ export function findScanTarget(shipPos, world, state) {
   }
   return best;
 }
-
 export function scanInRange(shipPos, world, state) {
   return findScanTarget(shipPos, world, state);
 }
-
 export function updateScan(dt, shipPos, world, state, events) {
   const target = findScanTarget(shipPos, world, state);
   if (!held('KeyE') || !target) {
@@ -67,7 +60,7 @@ export function updateScan(dt, shipPos, world, state, events) {
   s.alignSum += align * dt; s.alignTime += dt;
   s.humTimer -= dt;
   if (s.humTimer <= 0) { Sfx.scanHum(s.progress); s.humTimer = 0.12; }
-  setScanPanel(true, s.progress, `${target.name} · alignment ${Math.round(align * 100)}% · A/D tune · waveform ${waveformText(s)}`);
+  setScanPanel(true, s.progress, `${target.name} · alignment ${Math.round(align * 100)}% · A/D tune`, { target: s.targetFreq, mine: s.myFreq, align });
   if (s.progress >= 1) {
     const quality = s.alignTime > 0 ? s.alignSum / s.alignTime : 0;
     Scan.active = null;
@@ -78,21 +71,7 @@ export function updateScan(dt, shipPos, world, state, events) {
   }
   return { target, scanning: true };
 }
-
 function targetKey(t) {
   return t.kind + ':' + (t.planet ? t.planet.def.id : t.object.id);
 }
-
 function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
-
-function waveformText(s) {
-  const cells = 15;
-  let out = '';
-  for (let i = 0; i < cells; i++) {
-    const x = i / (cells - 1);
-    const signal = Math.exp(-Math.pow((x - s.targetFreq) * 6, 2));
-    const mine = Math.abs(x - s.myFreq) < 0.04;
-    out += mine ? '|' : (signal > 0.66 ? '▲' : signal > 0.3 ? '△' : '·');
-  }
-  return out;
-}

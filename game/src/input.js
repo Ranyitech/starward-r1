@@ -1,15 +1,11 @@
-
 import { INTERACT } from './config.js';
-
 export const Keys = {
   down: new Set(),
   pressedAt: new Map(),
 };
-
 let fHoldTime = 0;
 let fCooldown = 0;
 let fLatched = false;
-
 export function initInput() {
   window.addEventListener('keydown', (e) => {
     if (e.repeat) return;
@@ -20,18 +16,14 @@ export function initInput() {
   window.addEventListener('keyup', (e) => Keys.down.delete(e.code));
   window.addEventListener('blur', () => Keys.down.clear());
 }
-
 export function held(code) { return Keys.down.has(code); }
-
 export function anyHeld(...codes) { return codes.some((c) => Keys.down.has(c)); }
-
 export function axis(negCodes, posCodes) {
   let v = 0;
   if (anyHeld(...negCodes)) v -= 1;
   if (anyHeld(...posCodes)) v += 1;
   return v;
 }
-
 export function updateInteract(dt, active) {
   fCooldown = Math.max(0, fCooldown - dt);
   if (!active || !held('KeyF') || fCooldown > 0) {
@@ -49,12 +41,10 @@ export function updateInteract(dt, active) {
   }
   return { fired: false, progress: fHoldTime / INTERACT.holdSeconds };
 }
-
 export function holdProgress(dt, code, active) {
   if (!active || !held(code)) return 0;
   return dt;
 }
-
 const tapQueue = new Set();
 export function pollTap(code) {
   if (Keys.down.has(code) && !tapQueue.has(code)) { tapQueue.add(code); return true; }
